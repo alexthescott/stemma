@@ -3,8 +3,8 @@ import { get, post, del, acceptInvite, accountUrls } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import type { AccountRow, SigninHome, DeviceToken, Invite, Renamed, NodeAddress, PasskeyAvailable, PasskeyRow, Reach, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
-import { errorText } from './util.js';
-import { FormError, formDialog } from './formdialog.js';
+import { FormError, errorText } from './util.js';
+import { formDialog } from './formdialog.js';
 
 
 function passkeyAddressAdvice(): string {

@@ -29,19 +29,20 @@ const OVERVIEW = '/api/sync/overview';
 type Overview = { projects: (Project & { detail: Project; heads: Record<string, Snapshot | null> })[] };
 
 /** `nodes`: null except for an admin. */
-export interface SyncData { details: ProjectDetails[]; heads: Heads; nodes: NodesOverview | null }
+export interface SyncData { details: ProjectDetails[]; heads: Heads; nodes: NodesOverview | null; nodesError?: unknown }
 
 export async function loadSyncData(me: { role: Role; user: string | null }): Promise<SyncData> {
+  let nodesError: unknown;
   const [ov, nodes] = await Promise.all([
     get<Overview>(OVERVIEW),
-    machineAdmin(me.role) ? getNodes().catch(() => null) : Promise.resolve(null),
+    machineAdmin(me.role) ? getNodes().catch((e: unknown) => { nodesError = e; return null; }) : Promise.resolve(null),
   ]);
   const details: ProjectDetails[] = ov.projects.map((p) => ({ ...p, detail: p.detail }));
   const heads: Heads = new Map();
   for (const p of ov.projects) {
     for (const [line, snap] of Object.entries(p.heads || {})) heads.set(`${p.name}\u0000${line}`, snap);
   }
-  return { details, heads, nodes };
+  return { details, heads, nodes, nodesError };
 }
 
 /** The state that most needs a person, or null when that node holds no copy. */

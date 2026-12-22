@@ -6,7 +6,7 @@ import { instance } from './instance.js';
 import type { AccountRow, LocalOverview, LocalRemote, NodesOverview } from './model.js';
 import { errorText } from './util.js';
 
-export async function computerSection(mine: boolean): Promise<Node[]> {
+export async function computerSection(mine: boolean, refresh: () => void): Promise<Node[]> {
   const host = instance().kind !== 'client' && instance().store;
   const card = h('div', { class: 'ls-card sel role-card' }, h('span', null,
     h('strong', null, host ? 'hosting a node' : 'syncing folders only'), h('br'),
@@ -19,7 +19,7 @@ export async function computerSection(mine: boolean): Promise<Node[]> {
   const role = windowBox('this computer is', [h('div', { class: 'ls-cards' }, card), how], 'role-win');
   if (!mine) return [role];
   const err = h('p', { class: 'error', role: 'alert' });
-  return [role, err, h('div', { class: 'hub-this-computer' }, ...await thisComputerWindows(err))];
+  return [role, err, h('div', { class: 'hub-this-computer' }, ...await thisComputerWindows(err, refresh))];
 }
 
 function remoteRow(r: LocalRemote, refresh: () => void) {

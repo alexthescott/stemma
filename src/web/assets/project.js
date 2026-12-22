@@ -64,7 +64,7 @@ export function hashFor(project, { line, snap, path } = {}) {
     const qs = p.toString();
     return `#/p/${encodeURIComponent(project)}${qs ? `?${qs}` : ''}`;
 }
-export async function projectView(root, name, params, me) {
+export async function projectView(root, name, params, me, isStale) {
     const setUploadContext = claimUploadContext(); // before any await: the navigation this page belongs to
     // log/tree are fetched in parallel, keyed by the URL's line; if `detail` resolves a different
     // line (stale or invalid `line` param), the guess is discarded and refetched.
@@ -105,6 +105,9 @@ export async function projectView(root, name, params, me) {
     const scopeLog = scope
         ? (sameLine && guessScopeLog && await guessScopeLog) || await soft(get(urls.log(name, line, false, scope.path)))
         : null;
+    // What follows starts work for the page on screen (prefetching, the player, polling).
+    if (isStale())
+        return;
     const go = (next) => { location.hash = hashFor(name, { line, ...next }); };
     const onDone = (toLine) => {
         // Go to the latest version of that line and re-render even if the URL is unchanged.

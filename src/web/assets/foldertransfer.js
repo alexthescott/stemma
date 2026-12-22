@@ -1,6 +1,6 @@
 import { h, clear, windowBox, fmtBytes, fmtDuration, plural, fmtTime } from './dom.js';
 import { get, post } from './api.js';
-import { poll } from './util.js';
+import { FormError, poll } from './util.js';
 import { act, sameDir } from './folderkit.js';
 export function interruptedText(i) {
     if (!i.files_total)
@@ -55,7 +55,7 @@ export async function watchJob(id, note, onTick = () => { }) {
     const finished = await poll(async () => {
         const j = await get(`/api/local/job?id=${id}`);
         if (j.status === 'failed')
-            throw Object.assign(new Error(j.error), { resumeDir: j.resume_dir });
+            throw Object.assign(new FormError(j.error), { resumeDir: j.resume_dir });
         clear(note);
         if (j.status !== 'done') {
             note.append(transferView(j.progress, speed(j.progress.bytes_done - j.progress.bytes_resumed)));

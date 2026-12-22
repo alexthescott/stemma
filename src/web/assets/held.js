@@ -1,3 +1,4 @@
+import { afterPull, pullProject } from './jobs.js';
 import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openPushDialog } from './push.js';
@@ -53,14 +54,7 @@ export async function heldRow(project, onDone) {
                 btn.disabled = true;
                 note.textContent = 'pulling…';
                 try {
-                    await post(urls.peerSync(project), {});
-                    const s = await poll(() => get(urls.peerSync(project)), (x) => !x.running, { every: 1500, tries: 600 });
-                    if (s?.error) {
-                        note.textContent = `failed: ${s.error}`;
-                        btn.disabled = false;
-                        return;
-                    }
-                    onDone();
+                    afterPull(await pullProject(project), note, () => onDone());
                 }
                 catch (err) {
                     note.textContent = errorText(err);

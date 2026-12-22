@@ -1,4 +1,5 @@
 // Nothing here changes a line without a click.
+import { afterPull, peerSyncStatus, pullFinished, pullProject } from './jobs.js';
 import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
@@ -57,7 +58,7 @@ export async function syncNowButton(project, detail, onDone) {
         return null;
     let status;
     try {
-        status = await get(urls.peerSync(project));
+        status = await peerSyncStatus(project);
     }
     catch {
         return null;
@@ -65,30 +66,19 @@ export async function syncNowButton(project, detail, onDone) {
     if (!status.available)
         return null;
     const note = h('span', { class: 'muted', role: 'status' });
-    const btn = h('button', { class: 'button', onclick: start }, 'sync now');
-    const untilIdle = async () => (await poll(() => get(urls.peerSync(project)), (s) => !s.running, { every: 1500, tries: 600 })) ?? null;
-    async function start() {
+    const btn = h('button', { class: 'button', onclick: () => { void follow(pullProject(project)); } }, 'sync now');
+    async function follow(pull) {
         btn.disabled = true;
         note.textContent = 'syncing\u2026';
         try {
-            await post(urls.peerSync(project), {});
-            const s = await untilIdle();
-            if (s && s.error) {
-                note.textContent = `sync failed: ${s.error}`;
-                btn.disabled = false;
-                return;
-            }
-            onDone();
+            afterPull(await pull, note, onDone);
         }
         catch (err) {
-            note.textContent = errorText(err);
+            note.textContent = `sync failed: ${errorText(err)}`;
             btn.disabled = false;
         }
     }
-    if (status.running) {
-        btn.disabled = true;
-        note.textContent = 'syncing\u2026';
-        untilIdle().then(() => onDone());
-    }
+    if (status.running)
+        void follow(pullFinished(project));
     return h('span', { class: 'row' }, btn, note);
 }

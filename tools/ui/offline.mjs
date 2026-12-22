@@ -63,6 +63,21 @@ export async function offline(ctx) {
   })`);
   check(played.src === 'blob:' && Math.abs(played.at - 1.5) < 0.2, `with the node gone the kept copy plays from a blob address and scrubs (${JSON.stringify(played)})`);
 
+  // A session that ran out deletes nothing; the page only asks to sign in again.
+  const expired = await page.eval(`Promise.all([${mod('offline.js')}, ${mod('api.js')}]).then(async ([o, m]) => {
+    const tree = await (await fetch('/api/projects/${encodeURIComponent(project)}/tree?ref=main')).json();
+    const e = tree.entries.find((x) => x.path === 'silence.mp3');
+    const real = window.fetch;
+    window.fetch = (u, init) => (String(u?.url ?? u).includes('/file?') || String(u) === '/api/me' ? Promise.resolve(new Response('{}', { status: 401 })) : real(u, init));
+    await o.keptSource('${project}', tree.snapshot, e.path, e.file_hash);
+    await m.get('/api/me').catch(() => {});
+    await new Promise((r) => setTimeout(r, 300));
+    window.fetch = real;
+    return { left: (await o.keptTracks('${project}')).length, hash: location.hash };
+  })`);
+  check(expired.left === 1 && expired.hash === '#/login', `an expired session keeps the kept track (${JSON.stringify(expired)})`);
+  await open();
+
   // The node stops giving the file to this person: the next answer removes the copy.
   const gone = await page.eval(`${mod('offline.js')}.then(async (o) => {
     const tree = await (await fetch('/api/projects/${encodeURIComponent(project)}/tree?ref=main')).json();

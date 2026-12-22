@@ -155,3 +155,22 @@ export async function nodes(ctx) {
   check(await page.eval(histMsgs) === 'brighter mix with synth|first mix', 'at the top of the project, history shows every version with no scope buttons');
 
 }
+
+/** The sync page never says "in step" about what it could not read, and a page that was left behind
+ *  while loading starts nothing. */
+export async function syncUnread(ctx) {
+  const { page } = ctx;
+  console.log('Sync page with failed reads');
+  const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const real = window.fetch;
+    window.fetch = (u, o) => /\\/api\\/(nodes|local\\/overview)$/.test(String(u?.url ?? u)) ? Promise.resolve(new Response(JSON.stringify({ error: 'the drive is busy' }), { status: 500, headers: { 'content-type': 'application/json' } })) : real(u, o); })()` });
+  await page.go('#/sync');
+  await page.send('Page.reload', { ignoreCache: false });
+  await page.waitFor("document.querySelector('.hub-unread')", 'the sync page saying what it could not check', 20000);
+  const said = await page.text('.hub-unread');
+  check(/linked nodes: the drive is busy/.test(said) && /folders on this computer: the drive is busy/.test(said), `the sync page names what it could not read (${said.slice(0, 200)})`);
+  check(!/in step/.test(await page.eval("document.querySelector('.hub-map')?.textContent || ''")), 'nothing unread is called in step');
+  await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  await page.go('#/');
+  await page.send('Page.reload', { ignoreCache: false });
+  await page.waitFor("document.querySelector('.topbar')", 'the app after the failed reads');
+}

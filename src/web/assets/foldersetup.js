@@ -1,11 +1,11 @@
 import { h, clear, windowBox } from './dom.js';
 import { get, post } from './api.js';
-import { enc } from './util.js';
-import { act, pickFolder, render } from './folderkit.js';
+import { enc, errorText } from './util.js';
+import { act, pickFolder } from './folderkit.js';
 import { comparePanel } from './foldercompare.js';
 import { watchJob } from './foldertransfer.js';
 // On a node these sit in the sync page's nodes section; with no store this is the "set up" page.
-export async function setupView(root, params) {
+export async function setupView(root, params, redo) {
     // Old links asked this page to bring a project in.
     const project = params.get('project');
     if (project) {
@@ -14,28 +14,28 @@ export async function setupView(root, params) {
     }
     const err = h('p', { class: 'error' });
     root.append(h('div', { class: 'page-head' }, h('h1', null, 'this computer'), h('span', { class: 'muted' }, 'the node this computer syncs folders with. to put a project in a folder, use “bring in…” beside it.')), err);
-    root.append(...await thisComputerWindows(err));
+    root.append(...await thisComputerWindows(err, redo));
 }
-export async function thisComputerWindows(err) {
+export async function thisComputerWindows(err, redo) {
     const ov = await get('/api/local/overview');
     if (!ov.remotes.length)
-        return [connectWindow(err)];
+        return [connectWindow(err, redo)];
     const r = ov.remotes[0];
     const radio = (name, value, current, title, text, onchange) => h('label', { class: `ls-card${current === value ? ' sel' : ''}` }, h('input', { type: 'radio', name, value, checked: current === value ? true : null, onchange: () => onchange(value) }), h('span', null, h('strong', null, title), h('br'), h('span', { class: 'muted' }, text)));
     const save = async (fn) => { try {
         await fn();
-        render();
+        redo();
     }
     catch (e) {
-        err.textContent = e.message;
+        err.textContent = errorText(e);
     } };
     return [
         windowBox('connected', ov.remotes.map((x) => h('div', { class: 'ls-row' }, h('span', null, h('strong', null, x.server), ' ', h('span', { class: 'muted' }, `signed in as ${x.user}`)), x.error ? h('span', { class: 'error' }, x.state === 'sign_in_again' ? 'the node no longer accepts this computer: sign in again' : x.error) : null))),
         windowBox('this computer keeps', h('div', { class: 'ls-cards' }, radio('mode', 'folder', ov.mode, 'files only', 'real folders for your daw. history stays on the node. if you diverge, you reconcile here.', (v) => save(() => post('/api/local/mode', { mode: v }))), radio('mode', 'node', ov.mode, 'files and full history', 'this computer runs its own store and can pair with other nodes (set up with stemma init).', (v) => save(() => post('/api/local/mode', { mode: v }))))),
-        await nodeOrderWindow(err),
+        await nodeOrderWindow(err, redo),
     ];
 }
-export async function bringView(root, project) {
+export async function bringView(root, project, redo) {
     const err = h('p', { class: 'error' });
     let ov = await get('/api/local/overview');
     // The overview is from the last look; a project made since isn't in it yet. Look again once.
@@ -48,7 +48,7 @@ export async function bringView(root, project) {
     }
     root.append(h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ' / ', h('a', { href: `#/p/${enc(project)}` }, project), ' / bring in'), h('h1', null, `bring ${project} into a folder`), h('p', null, 'keeps the project as ordinary files in a folder on this computer, for your daw. the history stays on the node; when the files change here, you push them as a new version.'), err);
     if (!ov.remotes.length) {
-        root.append(connectWindow(err));
+        root.append(connectWindow(err, redo));
         return;
     }
     const r = ov.remotes[0];
@@ -79,7 +79,7 @@ export async function bringView(root, project) {
             }
             catch (e) {
                 const resumeDir = e.resumeDir;
-                note.replaceChildren(e.message, ...(resumeDir ? [' ', h('a', { href: `#/folders/folder?dir=${enc(resumeDir)}` }, 'what arrived is kept: resume…')] : []));
+                note.replaceChildren(errorText(e), ...(resumeDir ? [' ', h('a', { href: `#/folders/folder?dir=${enc(resumeDir)}` }, 'what arrived is kept: resume…')] : []));
                 note.className = 'error';
                 return;
             }
@@ -93,7 +93,7 @@ export async function bringView(root, project) {
     ]), windowBox('2 · what will happen', panel.el), windowBox('3 · bring it in', [h('div', { class: 'ls-row' }, go, h('a', { class: 'button', href: '#/folders' }, 'cancel')), note]));
     await panel.run();
 }
-function connectWindow(err) {
+function connectWindow(err, redo) {
     const url = h('input', { type: 'text', id: 'c-url', placeholder: 'studio-mini.local:9000', autocomplete: 'off', inputmode: 'url' });
     const user = h('input', { type: 'text', id: 'c-user', autocomplete: 'username' });
     const pass = h('input', { type: 'password', id: 'c-pass', autocomplete: 'current-password' });
@@ -103,13 +103,13 @@ function connectWindow(err) {
             act(go, err, async () => {
                 await post('/api/local/connect', { url: url.value.trim(), user: user.value.trim(), password: pass.value });
                 pass.value = '';
-                render();
+                redo();
             });
         } }, h('label', { for: 'c-url' }, 'node address'), url, h('label', { for: 'c-user' }, 'name'), user, h('label', { for: 'c-pass' }, 'password'), pass, go);
     return windowBox('connect to a node', [h('p', { class: 'muted' }, 'the node is the other stemma, for example the one on your mac mini. its address is shown where it runs.'), form]);
 }
 // The first node that answers is used; the rest are tried in this order.
-async function nodeOrderWindow(err) {
+async function nodeOrderWindow(err, redo) {
     const data = await get('/api/local/nodes');
     const rows = data.nodes.map((n, i) => {
         const move = (to) => async () => {
@@ -117,10 +117,10 @@ async function nodeOrderWindow(err) {
             [order[i], order[to]] = [order[to], order[i]];
             try {
                 await post('/api/local/nodes/order', { order });
-                render();
+                redo();
             }
             catch (e) {
-                err.textContent = e.message;
+                err.textContent = errorText(e);
             }
         };
         return h('li', { class: 'ls-nodeorder' }, h('span', null, h('strong', null, `${n.rank}. ${n.user}`), ' ', h('span', { class: 'ls-path' }, n.server), ' ', h('span', { class: `sync-state ${n.reachable ? 'ls-synced' : 'ls-offline'}` }, n.reachable ? 'answers' : 'unreachable'), n.in_use ? h('span', { class: 'sync-state' }, ' in use') : null), h('span', { class: 'ls-row' }, i > 0 ? h('button', { class: 'button small', type: 'button', onclick: move(i - 1) }, 'try first') : null, i < data.nodes.length - 1 ? h('button', { class: 'button small', type: 'button', onclick: move(i + 1) }, 'try later') : null));

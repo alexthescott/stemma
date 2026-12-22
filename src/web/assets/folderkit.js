@@ -1,10 +1,6 @@
 import { h, clear } from './dom.js';
 import { get, post } from './api.js';
-import { enc } from './util.js';
-let redraw = () => { };
-/** Set by the entry point for the route being shown. */
-export const setRedraw = (fn) => { redraw = fn; };
-export const render = () => redraw();
+import { enc, errorText } from './util.js';
 const STATE = {
     synced: 'in sync',
     pending: 'changed here',
@@ -36,7 +32,7 @@ export async function act(btn, errBox, work) {
         await work();
     }
     catch (e) {
-        errBox.textContent = e.message;
+        errBox.textContent = errorText(e);
     }
     finally {
         btn.disabled = false;
@@ -101,7 +97,7 @@ export async function pushDir(dir, err, redo) {
                 redo();
             }
             catch (x) {
-                err.textContent = x.message;
+                err.textContent = errorText(x);
             }
         }));
         return null;

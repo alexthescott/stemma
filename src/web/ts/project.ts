@@ -122,7 +122,7 @@ export function hashFor(project: string, { line, snap, path }: PageTarget = {}) 
   return `#/p/${encodeURIComponent(project)}${qs ? `?${qs}` : ''}`;
 }
 
-export async function projectView(root: HTMLElement, name: string, params: Record<string, string>, me: string) {
+export async function projectView(root: HTMLElement, name: string, params: Record<string, string>, me: string, isStale: () => boolean) {
   const setUploadContext = claimUploadContext(); // before any await: the navigation this page belongs to
   // log/tree are fetched in parallel, keyed by the URL's line; if `detail` resolves a different
   // line (stale or invalid `line` param), the guess is discarded and refetched.
@@ -161,6 +161,8 @@ export async function projectView(root: HTMLElement, name: string, params: Recor
   const scopeLog = scope
     ? (sameLine && guessScopeLog && await guessScopeLog) || await soft(get<ProjectLog>(urls.log(name, line, false, scope.path)))
     : null;
+  // What follows starts work for the page on screen (prefetching, the player, polling).
+  if (isStale()) return;
   const go: Go = (next) => { location.hash = hashFor(name, { line, ...next }); };
 
   const onDone: OnDone = (toLine) => {

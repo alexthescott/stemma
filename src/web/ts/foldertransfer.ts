@@ -1,6 +1,6 @@
 import { h, clear, windowBox, fmtBytes, fmtDuration, plural, fmtTime } from './dom.js';
 import { get, post } from './api.js';
-import { poll } from './util.js';
+import { FormError, poll } from './util.js';
 import type { ActivityBusy, Interrupted, LocalActivity, LocalJob, TransferProgress } from './model.js';
 import { act, sameDir } from './folderkit.js';
 import type { Redraw } from './folderkit.js';
@@ -65,7 +65,7 @@ export async function watchJob(id: string, note: HTMLElement, onTick: (progress:
   const speed = speedMeter();
   const finished = await poll(async () => {
     const j = await get<LocalJob>(`/api/local/job?id=${id}`);
-    if (j.status === 'failed') throw Object.assign(new Error(j.error), { resumeDir: j.resume_dir });
+    if (j.status === 'failed') throw Object.assign(new FormError(j.error), { resumeDir: j.resume_dir });
     clear(note);
     if (j.status !== 'done') {
       note.append(transferView(j.progress, speed(j.progress.bytes_done - j.progress.bytes_resumed)));

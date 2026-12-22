@@ -58,6 +58,10 @@ const mapBox = (kind: string, name: string, note: string, dashed = false) =>
 const mapLink = (top: string, bottom: string, hot = false, dashed = false) =>
   h('div', { class: `hub-map-link${hot ? ' hot' : ''}${dashed ? ' dashed' : ''}` }, h('strong', null, top), h('span', { class: 'rule' }), h('span', { class: 'muted' }, bottom));
 
+/** A link with nothing to do is "in step" only when everything behind that was really read. */
+const quiet = (known: boolean) => (known ? 'in step' : 'not checked');
+const NOT_READ = new Set(['offline', 'error', 'folder_missing']);
+
 function hubMap(ov: LocalOverview | null, data: SyncData | null, needCount: number, pushCount: number) {
   const parts: HTMLElement[] = [];
   const client = instance().kind === 'client';
@@ -66,7 +70,7 @@ function hubMap(ov: LocalOverview | null, data: SyncData | null, needCount: numb
   if (client) {
     const remote = ov?.remotes[0];
     parts.push(mapBox('this computer', 'syncing folders only', plural(folders, 'folder')));
-    parts.push(mapLink(needCount ? `${needCount} need you` : 'in step', remote ? `signed in as ${remote.user}` : 'not signed in', needCount > 0));
+    parts.push(mapLink(needCount ? `${needCount} need you` : quiet(!!ov && !!remote && !remote.error && !ov.folders.some((f) => NOT_READ.has(f.state))), remote ? `signed in as ${remote.user}` : 'not signed in', needCount > 0));
     parts.push(mapBox('node · holds every version', remote ? remote.server.replace(/^https?:\/\//, '') : 'no node yet',
       remote ? `scope: ${remote.scope === 'node' ? 'everything shared with you' : 'projects you bring in'}` : 'connect one under setup'));
   } else {
@@ -127,14 +131,14 @@ function foldedPeerCell(row: Row, peers: string[], open: (project: string) => vo
 }
 
 function projectsTable(opts: {
-  ov: LocalOverview | null; data: SyncData | null; mine: boolean; err: HTMLElement; again: () => unknown;
+  ov: LocalOverview | null; data: SyncData | null; mine: boolean; err: HTMLElement; again: () => unknown; readAll: boolean;
 }) {
-  const { ov, data, mine, err, again } = opts;
+  const { ov, data, mine, err, again, readAll } = opts;
   const rows = buildRows(ov, data);
   const peers = data?.nodes?.peers.map((p) => p.name) ?? [];
   const folded = peers.length > MAX_PEER_COLUMNS;
   if (!rows.length) {
-    return windowBox('projects', h('p', { class: 'muted' }, mine ? 'no folders yet. bring a project in below.' : 'no projects yet.'), 'hub-projects-win');
+    return windowBox('projects', h('p', { class: 'muted' }, !readAll ? 'the list could not be read.' : mine ? 'no folders yet. bring a project in below.' : 'no projects yet.'), 'hub-projects-win');
   }
   const detailRows = new Map<string, HTMLElement>();
   const open = (project: string) => {
@@ -280,24 +284,32 @@ function setupSummary(opts: { admin: boolean; mine: boolean; hosting: boolean; o
     h('div', { class: 'hub-setup-cards' }, cards));
 }
 
-export async function syncHubView(root: HTMLElement, tab: HubTab, me: Me, again: () => unknown) {
+export async function syncHubView(root: HTMLElement, tab: HubTab, me: Me, again: () => unknown, isStale: () => boolean) {
   const admin = machineAdmin(me.role);
   // On a node the folders are its host's (admin only); on a sync-only computer, the person's own.
   const mine = localFolders() && (admin || instance().kind === 'client');
   // Who can reach this node: its admin, at the node's own computer (a change there needs the passkey).
   const hosting = admin && instance().kind === 'host' && !!instance().store;
 
-  const [ov, activity, data] = await Promise.all([
-    mine ? get<LocalOverview>('/api/local/overview').catch(() => null) : Promise.resolve(null),
+  const unread: string[] = [];
+  const soft = <T>(what: string, p: Promise<T>): Promise<T | null> => p.catch((e: unknown) => { unread.push(`${what}: ${errorText(e)}`); return null; });
+  const [ov, activity, loaded] = await Promise.all([
+    mine ? soft('folders on this computer', get<LocalOverview>('/api/local/overview')) : Promise.resolve(null),
     mine ? get<LocalActivity>('/api/local/activity').catch(() => null) : Promise.resolve(null),
-    loadSyncData(me).catch(() => null),
+    loadSyncData(me).catch((e: unknown) => ({ failed: e })),
   ]);
+  if (isStale()) return;
+  // Folders here and no node signed in: there is nobody to ask about projects, which is not a failure.
+  const noNode = instance().kind === 'client' && !!ov && !ov.remotes.length;
+  const data = 'failed' in loaded ? null : loaded;
+  if ('failed' in loaded && !noNode) unread.push(`projects: ${errorText(loaded.failed)}`);
+  if (data?.nodesError) unread.push(`linked nodes: ${errorText(data.nodesError)}`);
   const err = h('p', { class: 'error', role: 'alert' });
   const moving = (f: FolderSummary) => !!activity?.busy.some((b) => sameDir(b.folder, f.dir));
   const folders = ov?.folders ?? [];
 
   const needs: Need[] = folders.filter((f) => !moving(f)).map(waiting).filter((n): n is Need => !!n);
-  const table = projectsTable({ ov, data, mine, err, again });
+  const table = projectsTable({ ov, data, mine, err, again, readAll: !unread.length });
   const openRow = (project: string) => {
     for (const t of table.querySelectorAll<HTMLElement>('tr[data-project]')) {
       if (t.dataset.project === project) { const d = t.nextElementSibling as HTMLElement | null; if (d?.classList.contains('hub-detail')) { d.hidden = false; d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } return; }
@@ -320,9 +332,11 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: Me, again:
   const lookNow: HTMLButtonElement = h('button', { class: 'button', type: 'button', onclick: () => act(lookNow, err, async () => { await post('/api/local/check'); await again(); }) }, 'look now');
   if (ov) watchOverview(root, ov.checked_at ?? 0, checked, () => { void again(); });
   const shown = new Set(buildRows(ov, data).map((r) => r.project));
-  const setup = setupSummary({ admin, mine, hosting, ov, data });
+  const setup = noNode ? null : setupSummary({ admin, mine, hosting, ov, data });
 
-  const notes: HTMLElement[] = [];
+  const notes: HTMLElement[] = unread.length ? [windowBox('could not check', [
+    ...unread.map((u) => h('p', { class: 'error' }, u)),
+    h('p', { class: 'muted' }, 'what is missing here is not known to be in step.')], 'hub-unread')] : [];
   if (mine && ov && !ov.remotes.length && !ov.folders.length) {
     notes.push(windowBox('folders on this computer', h('p', { class: 'muted' }, 'no node is connected to this computer yet. ', h('a', { href: '#/folders/setup' }, 'set up a folder'), ' to keep a project beside your files.')));
   } else if (mine && ov && !ov.remotes.length) {
@@ -332,7 +346,7 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: Me, again:
   root.replaceChildren(
     h('div', { class: 'page-head sync-head' }, h('h1', null, 'sync'),
       h('div', { class: 'sync-head-actions' }, checked, ...(mine ? [lookNow] : []),
-        ...(setup ? [h('a', { class: 'button', href: '#/sync/setup' }, 'setup')] : []))),
+        ...(setup || noNode ? [h('a', { class: 'button', href: noNode ? '#/folders/setup' : '#/sync/setup' }, 'setup')] : []))),
     h('p', { class: 'muted sync-note' }, 'what is out of step, and what moves when · nothing syncs by itself'),
     ...(mine ? [activityBand(markLiveRows)] : []),
     err,

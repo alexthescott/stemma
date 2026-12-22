@@ -1,11 +1,11 @@
 import { h, clear, windowBox, fmtDate, basename, plural } from './dom.js';
 import { miniPlayer } from './miniplayer.js';
 import { get, post } from './api.js';
-import { enc } from './util.js';
+import { enc, errorText } from './util.js';
 import type { Kid } from './dom.js';
 import type { FolderDetail, LocalActivity } from './model.js';
 import { ago } from './ago.js';
-import { AUDIO, IMAGE, act, confirmButton, pickFolder, pushDir, render, sameDir, tag, wasCutOff } from './folderkit.js';
+import { AUDIO, IMAGE, act, confirmButton, pickFolder, pushDir, sameDir, tag, wasCutOff } from './folderkit.js';
 import type { FileRow, FinishedMarker, Redraw, Side } from './folderkit.js';
 import { markLiveRows } from './folderoverview.js';
 import { changedHere } from './localfolders.js';
@@ -133,7 +133,7 @@ function fileBrowser(dir: string, rows: FileRow[]) {
 // Neither action touches any file on this computer or anything on the node.
 function folderTools(dir: string, f: FolderDetail, err: HTMLElement) {
   const stop = confirmButton('stop following', 'stop following this project? nothing on this computer or the node is deleted.', async () => {
-    try { await post('/api/local/unfollow', { dir }); location.hash = '#/folders'; } catch (e) { err.textContent = (e as Error).message; }
+    try { await post('/api/local/unfollow', { dir }); location.hash = '#/folders'; } catch (e) { err.textContent = errorText(e); }
   });
   const missing = f.state === 'folder_missing';
   const locate = h('button', { class: 'button primary', type: 'button', onclick: () => pickFolder(dir, (chosen) => act(locate, err, async () => {
@@ -147,10 +147,10 @@ function folderTools(dir: string, f: FolderDetail, err: HTMLElement) {
     h('div', { class: 'ls-row' }, missing ? locate : null, stop)]);
 }
 
-export async function folderView(root: HTMLElement, dir: string) {
+export async function folderView(root: HTMLElement, dir: string, redo: Redraw, isStale: () => boolean) {
   const f = await get<FolderDetail>(`/api/local/folder?dir=${enc(dir)}`);
+  if (isStale()) return;
   const err = h('p', { class: 'error' });
-  const redo = () => render();
   const name = basename(dir);
 
   root.append(
@@ -170,6 +170,7 @@ export async function folderView(root: HTMLElement, dir: string) {
     // bring the node's version in the other way.
     const moving = (a: LocalActivity) => a.busy.find((b) => sameDir(b.folder, dir));
     const elsewhere = moving(await get<LocalActivity>('/api/local/activity'));
+    if (isStale()) return;
     if (elsewhere) {
       band.replaceWith(activityBand((a) => { markLiveRows(a); if (!moving(a)) redo(); }));
       root.append(windowBox('first sync in progress', [
@@ -261,7 +262,7 @@ function actionsWindow(dir: string, f: FolderDetail, err: HTMLElement, redo: Red
 
 function stashWindow(dir: string, f: FolderDetail, err: HTMLElement, redo: Redraw) {
   const discard = confirmButton('discard stash', 'forget it? the copies stay in the recovery folder.', async () => {
-    try { await post('/api/local/discard-stash', { dir }); redo(); } catch (e) { err.textContent = (e as Error).message; }
+    try { await post('/api/local/discard-stash', { dir }); redo(); } catch (e) { err.textContent = errorText(e); }
   });
   return windowBox('stashed changes', [
     h('p', null, `${plural(f.stash!.files, 'file')} changed${f.stash!.removed ? ` and ${plural(f.stash!.removed, 'file')} removed` : ''} were set aside ${ago(f.stash!.taken_at)}.`),

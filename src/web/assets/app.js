@@ -127,7 +127,31 @@ async function banner() {
 // no blank moment, and the audio element (player.ts) is never touched.
 let frame = null;
 let renderSeq = 0;
-function signOut() {
+const KEPT_FOR = 'stemma:kept-for';
+const AUDIO = 'stemma-audio-v1';
+/** Tracks kept offline and files waiting from the share sheet belong to one person. */
+function forgetKept() {
+    if (typeof caches !== 'undefined')
+        caches.delete(AUDIO).catch(() => { });
+    if (typeof indexedDB !== 'undefined')
+        indexedDB.deleteDatabase('stemma-share-in');
+    try {
+        localStorage.removeItem(KEPT_FOR);
+    }
+    catch { /* storage is blocked */ }
+}
+/** Someone signed in: what another person left kept on this device goes. */
+function keptBelongsTo(name) {
+    try {
+        const before = localStorage.getItem(KEPT_FOR);
+        if (before !== null && before !== name)
+            forgetKept();
+        localStorage.setItem(KEPT_FOR, name);
+    }
+    catch { /* storage is blocked, so nothing is kept either */ }
+}
+/** Why what is kept stays: docs/architecture.md, "Offline listening". */
+function signedOut() {
     stopEvents();
     user = null;
     role = 'member';
@@ -137,11 +161,7 @@ function signOut() {
     clearTrack();
     // The next person on this device starts clean. (Named in sw.ts as well.)
     if (typeof caches !== 'undefined')
-        for (const c of ['stemma-data-v1', 'stemma-audio-v1'])
-            caches.delete(c).catch(() => { });
-    // Kept tracks and files waiting from the share sheet belong to whoever was signed in.
-    if (typeof indexedDB !== 'undefined')
-        indexedDB.deleteDatabase('stemma-share-in');
+        caches.delete('stemma-data-v1').catch(() => { });
 }
 function buildClientTopbar() {
     const folders = h('a', { href: '#/folders', class: 'toplink' }, 'folders');
@@ -226,7 +246,8 @@ function buildTopbar() {
                 await post('/api/logout');
             }
             catch { /* already out */ }
-            signOut();
+            signedOut();
+            forgetKept();
             location.hash = '#/login';
         } }, 'sign out'));
     bar.setCurrent = (view) => {
@@ -277,6 +298,8 @@ async function render() {
             setBusy(false);
     }
 }
+/** For a computer with no store: whether it is signed in to a node. */
+const nodeConnected = () => get('/api/local/nodes').then((r) => r.nodes.length > 0, () => false);
 async function renderPage() {
     const seq = ++renderSeq;
     const stale = () => seq !== renderSeq;
@@ -289,6 +312,7 @@ async function renderPage() {
         const done = async (r) => {
             user = r.user;
             role = r.role;
+            keptBelongsTo(user);
             await loadPrefs();
             // A page first loaded at a sign-in address has not asked what this node is yet.
             await loadInstance();
@@ -309,12 +333,21 @@ async function renderPage() {
         refreshDock();
         return;
     }
+    if (clientMode && await nodeConnected()) {
+        // A node was connected from this page: it is an ordinary page of that node's now.
+        clientMode = false;
+        user = null;
+        frame = null;
+    }
+    if (stale())
+        return;
     if (!user) {
         const inst = await loadInstance();
         try {
             const me = await restoreSession();
             user = me.user;
             role = me.role;
+            keptBelongsTo(user);
             // Before any page reads a setting: the account's choices, not the defaults /theme.js guessed.
             await loadPrefs();
         }
@@ -323,8 +356,7 @@ async function renderPage() {
                 // No node answers. A sync-only server with no node signed in has nothing else to show; otherwise
                 // (including a phone's service worker answering for a node) keep the page; the banner says offline.
                 if (inst.kind === 'client') {
-                    const nodes = await get('/api/local/nodes').catch(() => ({ nodes: [] }));
-                    if (!nodes.nodes.length)
+                    if (!await nodeConnected())
                         clientMode = true;
                 }
                 user = 'this computer';
@@ -379,9 +411,18 @@ async function renderPage() {
         else if (route.view === 'sync' && isSetupAddress(route.sub || ''))
             await syncSetupView(main, route.sub || '', { role, user }, render);
         else if (route.view === 'sync')
-            await syncHubView(main, (route.sub || 'overview'), { role, user }, render);
+            await syncHubView(main, (route.sub || 'overview'), { role, user }, render, stale);
+        else if (route.view === 'folders' && !route.sub) {
+            // No node signed in: the folders already here, or for a new computer, what it is for.
+            const { folders } = await get('/api/local/overview');
+            if (!folders.length) {
+                location.replace('#/welcome');
+                return;
+            }
+            await syncHubView(main, 'folders', { role, user }, render, stale);
+        }
         else if (route.view === 'folders')
-            await foldersView(main, route.sub, route.params, render);
+            await foldersView(main, route.sub, route.params, render, stale);
         else if (route.view === 'welcome')
             await welcomeView(main, route.sub);
         else if (route.view === 'vouch')
@@ -393,7 +434,7 @@ async function renderPage() {
         else if (route.view === 'share-in')
             await shareInView(main);
         else if (route.view === 'project')
-            await projectView(main, route.name, route.params, user);
+            await projectView(main, route.name, route.params, user, stale);
         else
             await projectsView(main);
     }
@@ -434,7 +475,7 @@ async function startOfflineSupport() {
 }
 void startOfflineSupport();
 installGlobalDrop();
-setUnauthorizedHandler(() => { signOut(); location.hash = '#/login'; });
+setUnauthorizedHandler(() => { signedOut(); location.hash = '#/login'; });
 // Changes to this computer's settings need a passkey made here (only `localhost` can use one).
 async function confirmHere() {
     if (location.hostname !== 'localhost') {

@@ -19,7 +19,7 @@ import { account } from './ui/account.mjs';
 import { player } from './ui/player.mjs';
 import { settings } from './ui/settings.mjs';
 import { lines } from './ui/lines.mjs';
-import { nodes } from './ui/nodes.mjs';
+import { nodes, syncUnread } from './ui/nodes.mjs';
 import { signin } from './ui/signin.mjs';
 import { move } from './ui/move.mjs';
 import { folders } from './ui/folders.mjs';
@@ -123,7 +123,7 @@ async function main() {
   // In order: signin is late because it takes the tab to the laptop and back, and the passkey kept
   // for localhost does not survive that. Everything after it starts from a fresh page and changes no
   // settings. layout, reviewfixes and the messy walks come before nodegone, which stops the mini.
-  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, offline, sharelinks, sharein, comments, live, layout, reviewfixes, messyuser, messypeers, messydrop, messynotes, phone, nodegone };
+  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, offline, sharelinks, sharein, comments, live, layout, reviewfixes, messyuser, messypeers, messydrop, messynotes, phone, nodegone, syncUnread };
   const wanted = only?.split(',');
   const missing = wanted?.find((n) => !scenarios[n]);
   if (missing) throw new Error(`no scenario called ${missing} (there are: ${Object.keys(scenarios).join(', ')})`);

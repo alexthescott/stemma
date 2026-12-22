@@ -1,4 +1,5 @@
 // Nothing here changes a line without a click.
+import { afterPull, peerSyncStatus, pullFinished, pullProject } from './jobs.js';
 import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
@@ -6,7 +7,6 @@ import type { LineCopy, Project } from './model.js';
 import { errorText, poll } from './util.js';
 
 export interface PeerBannerOptions { project: string; detail: Project; line: string; lineNames: string[]; me: string; onDone: (line?: string) => void }
-interface PeerSyncStatus { available?: boolean; running?: boolean; error?: string }
 
 
 export const remoteOf = (detail: Project, line: string) => detail.lines.find((l) => l.name === line)?.remote || null;
@@ -59,22 +59,18 @@ export function peerBanner({ project, detail, line, lineNames, me, onDone }: Pee
 export async function syncNowButton(project: string, detail: Project, onDone: () => void) {
   if (!detail.lines.some((l) => l.remote)) return null;
   if (detail.access !== 'owner' && detail.access !== 'editor') return null;
-  let status: PeerSyncStatus;
-  try { status = await get<PeerSyncStatus>(urls.peerSync(project)); } catch { return null; }
+  let status: Awaited<ReturnType<typeof peerSyncStatus>>;
+  try { status = await peerSyncStatus(project); } catch { return null; }
   if (!status.available) return null;
   const note = h('span', { class: 'muted', role: 'status' });
-  const btn = h('button', { class: 'button', onclick: start }, 'sync now');
-  const untilIdle = async () => (await poll(() => get<PeerSyncStatus>(urls.peerSync(project)), (s) => !s.running, { every: 1500, tries: 600 })) ?? null;
-  async function start() {
+  const btn = h('button', { class: 'button', onclick: () => { void follow(pullProject(project)); } }, 'sync now');
+  async function follow(pull: Promise<string | null>) {
     btn.disabled = true;
     note.textContent = 'syncing\u2026';
     try {
-      await post(urls.peerSync(project), {});
-      const s = await untilIdle();
-      if (s && s.error) { note.textContent = `sync failed: ${s.error}`; btn.disabled = false; return; }
-      onDone();
-    } catch (err) { note.textContent = errorText(err); btn.disabled = false; }
+      afterPull(await pull, note, onDone);
+    } catch (err) { note.textContent = `sync failed: ${errorText(err)}`; btn.disabled = false; }
   }
-  if (status.running) { btn.disabled = true; note.textContent = 'syncing\u2026'; untilIdle().then(() => onDone()); }
+  if (status.running) void follow(pullFinished(project));
   return h('span', { class: 'row' }, btn, note);
 }

@@ -4,7 +4,7 @@ import { thisComputerWindows } from './foldersetup.js';
 import { signinRow } from './nodes.js';
 import { instance } from './instance.js';
 import { errorText } from './util.js';
-export async function computerSection(mine) {
+export async function computerSection(mine, refresh) {
     const host = instance().kind !== 'client' && instance().store;
     const card = h('div', { class: 'ls-card sel role-card' }, h('span', null, h('strong', null, host ? 'hosting a node' : 'syncing folders only'), h('br'), h('span', { class: 'muted' }, host
         ? 'it keeps every version of its projects, and other computers sign in and sync with it. who can reach it is under reach.'
@@ -16,7 +16,7 @@ export async function computerSection(mine) {
     if (!mine)
         return [role];
     const err = h('p', { class: 'error', role: 'alert' });
-    return [role, err, h('div', { class: 'hub-this-computer' }, ...await thisComputerWindows(err))];
+    return [role, err, h('div', { class: 'hub-this-computer' }, ...await thisComputerWindows(err, refresh))];
 }
 function remoteRow(r, refresh) {
     const err = h('p', { class: 'error', role: 'alert' });

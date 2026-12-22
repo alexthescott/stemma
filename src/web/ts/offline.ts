@@ -4,7 +4,7 @@ import { h, fmtBytes } from './dom.js';
 import { raw, urls } from './api.js';
 import { instance } from './instance.js';
 import { fetchPreview } from './previews.js';
-import { errorText } from './util.js';
+import { FormError, errorText } from './util.js';
 import type { VersionTree } from './model.js';
 
 export const AUDIO_CACHE = 'stemma-audio-v1';
@@ -59,11 +59,11 @@ const changed = () => listeners.forEach((fn) => fn());
 async function download(project: string, ref: string, path: string): Promise<Response> {
   if (BROWSER_AUDIO.has(ext(path))) {
     const res = await raw(urls.file(project, ref, path));
-    if (!res.ok) throw new Error(`the node answered ${res.status}`);
+    if (!res.ok) throw new FormError(`the node answered ${res.status}`);
     return res;
   }
   const made = await fetchPreview(urls.preview(project, ref, path, 'audio'));
-  if (made.state !== 'ready') throw new Error('the node could not make a playable copy of this file');
+  if (made.state !== 'ready') throw new FormError('the node could not make a playable copy of this file');
   return made.res;
 }
 
@@ -73,7 +73,7 @@ export async function keepTrack(
   progress?: (bytes: number) => void,
 ) {
   const res = await download(project, ref, path);
-  if (!res.body) throw new Error('the node sent nothing to keep');
+  if (!res.body) throw new FormError('the node sent nothing to keep');
   let seen = 0;
   const counted = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, ctl) { seen += chunk.byteLength; progress?.(seen); ctl.enqueue(chunk); },
@@ -90,12 +90,12 @@ export async function keepTrack(
     // A dropped connection must not leave half a track that looks kept.
     if (length && seen !== Number(length)) {
       await cache.delete(keyUrl(project, hash));
-      throw new Error('the download stopped early; nothing was kept.');
+      throw new FormError('the download stopped early; nothing was kept.');
     }
   } catch (e) {
-    if ((e as Error)?.message?.startsWith('the download stopped')) throw e;
+    if (e instanceof FormError) throw e;
     const name = (e as DOMException)?.name;
-    throw new Error(name === 'QuotaExceededError' ? 'this device has no room for more.' : errorText(e));
+    throw new FormError(name === 'QuotaExceededError' ? 'this device has no room for more.' : errorText(e));
   }
   changed();
 }
@@ -112,7 +112,7 @@ export async function keptSource(project: string, ref: string, path: string, has
   const timer = setTimeout(() => stop.abort(), PROBE_MS);
   try {
     const res = await raw(urls.file(project, ref, path), { method: 'HEAD', signal: stop.signal });
-    if ([401, 403, 404].includes(res.status)) { await removeKept(project, hash); return null; }
+    if ([403, 404].includes(res.status)) { await removeKept(project, hash); return null; }
     if (res.status !== 503 && !res.headers.get('x-stemma-offline')) return null;
   } catch { /* no node answered: play the kept copy */ } finally { clearTimeout(timer); }
   const known = blobUrls.get(`${project}\u0000${hash}`);
@@ -180,7 +180,7 @@ export function keepProjectButton(project: string, tree: VersionTree) {
         note.textContent = `${done + 1} of ${audio.length}: ${e.path.split('/').pop()}`;
         if (!have.has(e.file_hash)) {
           try { await keepTrack(project, tree.snapshot, e.path, e.file_hash, e.size); } catch (err) {
-            throw new Error(`${e.path.split('/').pop()}: ${errorText(err)} (${done} of ${audio.length} kept)`);
+            throw new FormError(`${e.path.split('/').pop()}: ${errorText(err)} (${done} of ${audio.length} kept)`);
           }
         }
         done++;

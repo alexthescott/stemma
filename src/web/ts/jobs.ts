@@ -1,9 +1,8 @@
-import { plural } from './dom.js';
+import { h, plural } from './dom.js';
 // Nothing here runs by itself: every node transfer starts from a button.
-import { get, post, del, ApiError } from './api.js';
+import { get, post, del, urls, ApiError } from './api.js';
 import type { CheckResult, FetchedProject, NodeJob, NodesOverview } from './model.js';
-import { enc, poll } from './util.js';
-
+import { FormError, enc, poll } from './util.js';
 
 export const nodeUrls = {
   list: '/api/nodes',
@@ -24,6 +23,30 @@ export const nodeUrls = {
 
 export const getNodes = () => get<NodesOverview>(nodeUrls.list);
 export const unpair = (name: string) => del(nodeUrls.peer(name));
+
+interface PeerSyncStatus { available?: boolean; running?: boolean; error?: string; note?: string }
+export const peerSyncStatus = (project: string) => get<PeerSyncStatus>(urls.peerSync(project));
+
+/** Waits for the pull that is running for `project`. Rejects with its failure; resolves with what it
+ *  left out, if anything. */
+export async function pullFinished(project: string): Promise<string | null> {
+  const s = await poll(() => peerSyncStatus(project), (x) => !x.running, { every: 1500, tries: 600 });
+  if (!s) throw new FormError('the pull is taking a long time. check sync ▸ nodes later.');
+  if (s.error) throw new FormError(s.error);
+  return s.note ?? null;
+}
+
+/** Pulls `project` from the nodes it was copied from. */
+export async function pullProject(project: string) {
+  await post(urls.peerSync(project), {});
+  return pullFinished(project);
+}
+
+/** After a pull: `onDone` at once, or first what was left out, with a button to go on. */
+export function afterPull(leftOut: string | null, note: HTMLElement, onDone: () => void) {
+  if (!leftOut) { onDone(); return; }
+  note.replaceChildren(`pulled, but ${leftOut} `, h('button', { type: 'button', class: 'button small', onclick: onDone }, 'ok'));
+}
 
 export interface JobRequest { action: string; project?: string; lines?: string[] }
 

@@ -2,10 +2,6 @@ import { h, whenClosed } from './dom.js';
 import type { Kid } from './dom.js';
 import { errorText } from './util.js';
 
-/** Throw this from `submit` to put a message of your own in the dialog; any other error shows the
- *  server's words (an `ApiError`) or a plain fallback. */
-export class FormError extends Error {}
-
 export interface FormDialogOptions {
   title: Kid;
   /** Everything between the title and the error line. */
@@ -21,7 +17,7 @@ export interface FormDialogOptions {
   focus?: HTMLInputElement;
   /** False keeps the submit button off, for "type the name to confirm". Call `refresh()` when what it reads changes. */
   canSubmit?: () => boolean;
-  /** Runs on submit with the button off. Throw to show the message and keep the dialog open;
+  /** Runs on submit with the button off. Throw to show the message (`errorText`) and keep the dialog open;
    *  call `close()` when it is done. */
   submit: (close: () => void) => Promise<unknown> | unknown;
 }
@@ -51,7 +47,7 @@ export function formDialog(o: FormDialogOptions): FormDialog {
     try {
       await o.submit(close);
     } catch (err) {
-      error.textContent = err instanceof FormError ? err.message : errorText(err);
+      error.textContent = errorText(err);
     }
     if (dialog.open) refresh();
   } },

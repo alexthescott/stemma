@@ -17,9 +17,10 @@ export const STATES = {
 const short = (id) => (id ? id.slice(0, 12) : '–');
 const OVERVIEW = '/api/sync/overview';
 export async function loadSyncData(me) {
+    let nodesError;
     const [ov, nodes] = await Promise.all([
         get(OVERVIEW),
-        machineAdmin(me.role) ? getNodes().catch(() => null) : Promise.resolve(null),
+        machineAdmin(me.role) ? getNodes().catch((e) => { nodesError = e; return null; }) : Promise.resolve(null),
     ]);
     const details = ov.projects.map((p) => ({ ...p, detail: p.detail }));
     const heads = new Map();
@@ -27,7 +28,7 @@ export async function loadSyncData(me) {
         for (const [line, snap] of Object.entries(p.heads || {}))
             heads.set(`${p.name}\u0000${line}`, snap);
     }
-    return { details, heads, nodes };
+    return { details, heads, nodes, nodesError };
 }
 /** The state that most needs a person, or null when that node holds no copy. */
 export function peerState(p, peer) {

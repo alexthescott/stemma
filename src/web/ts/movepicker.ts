@@ -1,5 +1,6 @@
 import { h, byName } from './dom.js';
-import { FormError, formDialog } from './formdialog.js';
+import { formDialog } from './formdialog.js';
+import { FormError } from './util.js';
 import { baseName, within } from './editmodel.js';
 import type { Tree } from './editmodel.js';
 

@@ -6,7 +6,7 @@ import { activityWords, getNodes, unpair, nodeUrls } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { hashFor } from './project.js';
-import { errorText } from './util.js';
+import { FormError, errorText } from './util.js';
 export async function nodesView(root) {
     const data = await getNodes();
     clear(root);
@@ -175,7 +175,7 @@ export function kindRow(p, refresh) {
                     return;
                 }
                 if (!p.url)
-                    throw new Error(`there is no address for ${p.name}, so this browser can't be sent there to sign in. set its address first.`);
+                    throw new FormError(`there is no address for ${p.name}, so this browser can't be sent there to sign in. set its address first.`);
                 if (!confirm(`this means you sign in at ${p.url} with your own account, and that node then copies your projects and your access to them here when this node pulls. you stay an admin only on ${p.name}. your browser has to be able to open ${p.url}. continue?`)) {
                     btn.disabled = false;
                     return;

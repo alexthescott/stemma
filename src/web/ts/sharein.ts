@@ -5,7 +5,7 @@ import { get } from './api.js';
 import { openUploadDialog } from './upload.js';
 import type { UploadItem } from './upload.js';
 import type { Project } from './model.js';
-import { errorText } from './util.js';
+import { FormError, errorText } from './util.js';
 
 const DB = 'stemma-share-in';
 
@@ -17,7 +17,7 @@ function db(): Promise<IDBDatabase> {
     open.onupgradeneeded = () => { open.result.createObjectStore('files', { autoIncrement: true }); };
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
-    open.onblocked = () => reject(new Error('the browser is holding the share store open'));
+    open.onblocked = () => reject(new FormError('the browser is holding the share store open'));
   });
 }
 
@@ -40,7 +40,7 @@ async function forget(keys: IDBValidKey[]) {
     const tx = d.transaction('files', 'readwrite');
     for (const k of keys) tx.objectStore('files').delete(k);
     tx.oncomplete = () => { d.close(); resolve(); };
-    tx.onabort = () => { d.close(); reject(tx.error ?? new Error('could not remove the waiting files')); };
+    tx.onabort = () => { d.close(); reject(tx.error ?? new FormError('could not remove the waiting files')); };
   });
 }
 

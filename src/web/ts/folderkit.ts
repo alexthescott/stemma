@@ -1,13 +1,8 @@
 import { h, clear } from './dom.js';
 import { get, post } from './api.js';
-import { enc } from './util.js';
+import { enc, errorText } from './util.js';
 import type { ApiError } from './api.js';
 import type { FolderBrowse, FolderDetail } from './model.js';
-
-let redraw: () => unknown = () => {};
-/** Set by the entry point for the route being shown. */
-export const setRedraw = (fn: () => unknown) => { redraw = fn; };
-export const render = () => redraw();
 
 export type Side = 'mine' | 'theirs';
 
@@ -57,7 +52,7 @@ export const tag = (state: string) => h('span', { class: `sync-state ls-${state}
 export async function act(btn: HTMLButtonElement, errBox: HTMLElement, work: () => Promise<unknown>) {
   btn.disabled = true;
   errBox.textContent = '';
-  try { await work(); } catch (e) { errBox.textContent = (e as Error).message; } finally { btn.disabled = false; }
+  try { await work(); } catch (e) { errBox.textContent = errorText(e); } finally { btn.disabled = false; }
 }
 
 // Whether a transfer that just failed left something to carry on from.
@@ -123,7 +118,7 @@ export async function pushDir(dir: string, err: HTMLElement, redo: Redraw) {
     if ((e as ApiError).status !== 409 || !/would remove/.test((e as Error).message)) throw e;
     err.textContent = (e as Error).message.replace(/\s*If it is really what you want, run again with --force\./, '');
     err.after(confirmButton('push anyway', 'remove those files from the node\'s next version?', async () => {
-      try { await post('/api/local/push', { dir, force: true }); redo(); } catch (x) { err.textContent = (x as Error).message; }
+      try { await post('/api/local/push', { dir, force: true }); redo(); } catch (x) { err.textContent = errorText(x); }
     }));
     return null;
   }

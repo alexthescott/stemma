@@ -24,7 +24,7 @@ once and read rarely, and sat in the way of the day-to-day view.
   value. Nodes are loaded only when that section is opened.
 - Old addresses keep working: the tab addresses (`#/sync/folders`, `#/sync/projects`) scroll to the
   table; the settings addresses (`#/sync/nodes`, `#/sync/reach`, ...) open the setup screen at that
-  section. The drill-down screens of a single folder (`#/folders/folder`, `plan`, `setup`) keep their own
+  section. A computer with folders and no node signed in sees the same page, without the parts a node fills. The drill-down screens of a single folder (`#/folders/folder`, `plan`, `setup`) keep their own
   routes.
 
 ## Consequences

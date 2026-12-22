@@ -1,9 +1,9 @@
 import { h, clear, windowBox, fmtDate, basename, plural } from './dom.js';
 import { miniPlayer } from './miniplayer.js';
 import { get, post } from './api.js';
-import { enc } from './util.js';
+import { enc, errorText } from './util.js';
 import { ago } from './ago.js';
-import { AUDIO, IMAGE, act, confirmButton, pickFolder, pushDir, render, sameDir, tag, wasCutOff } from './folderkit.js';
+import { AUDIO, IMAGE, act, confirmButton, pickFolder, pushDir, sameDir, tag, wasCutOff } from './folderkit.js';
 import { markLiveRows } from './folderoverview.js';
 import { changedHere } from './localfolders.js';
 import { activityBand, elsewhereText, interruptedWindow, watchJob } from './foldertransfer.js';
@@ -128,7 +128,7 @@ function folderTools(dir, f, err) {
             location.hash = '#/folders';
         }
         catch (e) {
-            err.textContent = e.message;
+            err.textContent = errorText(e);
         }
     });
     const missing = f.state === 'folder_missing';
@@ -143,10 +143,11 @@ function folderTools(dir, f, err) {
         h('div', { class: 'ls-row' }, missing ? locate : null, stop)
     ]);
 }
-export async function folderView(root, dir) {
+export async function folderView(root, dir, redo, isStale) {
     const f = await get(`/api/local/folder?dir=${enc(dir)}`);
+    if (isStale())
+        return;
     const err = h('p', { class: 'error' });
-    const redo = () => render();
     const name = basename(dir);
     root.append(h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ` / ${name}`), h('div', { class: 'page-head' }, h('h1', null, name), tag(f.state)), h('p', { class: 'muted ls-path' }, dir), err);
     // Filled in below, once the folder's comparison exists, so a transfer started in another window
@@ -162,6 +163,8 @@ export async function folderView(root, dir) {
         // bring the node's version in the other way.
         const moving = (a) => a.busy.find((b) => sameDir(b.folder, dir));
         const elsewhere = moving(await get('/api/local/activity'));
+        if (isStale())
+            return;
         if (elsewhere) {
             band.replaceWith(activityBand((a) => { markLiveRows(a); if (!moving(a))
                 redo(); }));
@@ -270,7 +273,7 @@ function stashWindow(dir, f, err, redo) {
             redo();
         }
         catch (e) {
-            err.textContent = e.message;
+            err.textContent = errorText(e);
         }
     });
     return windowBox('stashed changes', [

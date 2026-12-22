@@ -1,7 +1,11 @@
 import { ApiError } from './api.js';
 
-/** What to tell the person when a request failed: the server's own words, else `fallback`. */
-export const errorText = (err: unknown, fallback = 'something went wrong') => (err instanceof ApiError ? err.message : fallback);
+/** An error whose message was written for the person reading it. */
+export class FormError extends Error {}
+
+/** What to tell the person when something failed: the server's own words or a `FormError`'s, else
+ *  `fallback` (never a browser's or a bug's wording). */
+export const errorText = (err: unknown, fallback = 'something went wrong') => (err instanceof ApiError || err instanceof FormError ? err.message : fallback);
 
 export const enc = encodeURIComponent;
 /** A hash typed or pasted by hand can hold a lone `%`; that is a name with a `%` in it, not an error. */

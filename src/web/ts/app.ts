@@ -18,7 +18,7 @@ import { welcomeView } from './setup.js';
 import { rememberAfterSignin, moveHomeView, sameAccountView, signinFromView, takeAfterSignin, vouchView } from './vouch.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders, machineAdmin } from './instance.js';
-import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
+import type { LocalNode, LocalOverview, Role, ServerStatus, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
 import { dec } from './util.js';
 import { onConn, retryNow, startConn, startEvents, stopEvents } from './conn.js';
@@ -117,7 +117,27 @@ async function banner() {
 let frame: { page: HTMLDivElement; topbar: Topbar; note: HTMLDivElement | null } | null = null;
 let renderSeq = 0;
 
-function signOut() {
+const KEPT_FOR = 'stemma:kept-for';
+const AUDIO = 'stemma-audio-v1';
+
+/** Tracks kept offline and files waiting from the share sheet belong to one person. */
+function forgetKept() {
+  if (typeof caches !== 'undefined') caches.delete(AUDIO).catch(() => {});
+  if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('stemma-share-in');
+  try { localStorage.removeItem(KEPT_FOR); } catch { /* storage is blocked */ }
+}
+
+/** Someone signed in: what another person left kept on this device goes. */
+function keptBelongsTo(name: string) {
+  try {
+    const before = localStorage.getItem(KEPT_FOR);
+    if (before !== null && before !== name) forgetKept();
+    localStorage.setItem(KEPT_FOR, name);
+  } catch { /* storage is blocked, so nothing is kept either */ }
+}
+
+/** Why what is kept stays: docs/architecture.md, "Offline listening". */
+function signedOut() {
   stopEvents();
   user = null;
   role = 'member';
@@ -126,9 +146,7 @@ function signOut() {
   resetPrefs();
   clearTrack();
   // The next person on this device starts clean. (Named in sw.ts as well.)
-  if (typeof caches !== 'undefined') for (const c of ['stemma-data-v1', 'stemma-audio-v1']) caches.delete(c).catch(() => {});
-  // Kept tracks and files waiting from the share sheet belong to whoever was signed in.
-  if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('stemma-share-in');
+  if (typeof caches !== 'undefined') caches.delete('stemma-data-v1').catch(() => {});
 }
 
 function buildClientTopbar() {
@@ -199,7 +217,8 @@ function buildTopbar() {
     themeBtn,
     h('button', { class: 'button small logout-btn', onclick: async () => {
       try { await post('/api/logout'); } catch { /* already out */ }
-      signOut();
+      signedOut();
+      forgetKept();
       location.hash = '#/login';
     } }, 'sign out')) as Topbar;
   bar.setCurrent = (view) => {
@@ -237,6 +256,9 @@ async function render() {
   } finally { if (seq === renderSeq) setBusy(false); }
 }
 
+/** For a computer with no store: whether it is signed in to a node. */
+const nodeConnected = () => get<{ nodes: LocalNode[] }>('/api/local/nodes').then((r) => r.nodes.length > 0, () => false);
+
 async function renderPage() {
   const seq = ++renderSeq;
   const stale = () => seq !== renderSeq;
@@ -247,7 +269,7 @@ async function renderPage() {
     const page = h('div');
     // Signing in doesn't reload the page, so apply this user's theme and highlight now.
     const done = async (r: SignedIn) => {
-      user = r.user; role = r.role; await loadPrefs();
+      user = r.user; role = r.role; keptBelongsTo(user); await loadPrefs();
       // A page first loaded at a sign-in address has not asked what this node is yet.
       await loadInstance();
       // A spent sign-in answer is replaced, so it stays out of the address bar and history.
@@ -262,11 +284,19 @@ async function renderPage() {
     refreshDock();
     return;
   }
+  if (clientMode && await nodeConnected()) {
+    // A node was connected from this page: it is an ordinary page of that node's now.
+    clientMode = false;
+    user = null;
+    frame = null;
+  }
+  if (stale()) return;
   if (!user) {
     const inst = await loadInstance();
     try {
       const me = await restoreSession();
       user = me.user; role = me.role;
+      keptBelongsTo(user);
       // Before any page reads a setting: the account's choices, not the defaults /theme.js guessed.
       await loadPrefs();
     } catch (err) {
@@ -274,8 +304,7 @@ async function renderPage() {
         // No node answers. A sync-only server with no node signed in has nothing else to show; otherwise
         // (including a phone's service worker answering for a node) keep the page; the banner says offline.
         if (inst.kind === 'client') {
-          const nodes = await get<{ nodes: LocalNode[] }>('/api/local/nodes').catch(() => ({ nodes: [] }));
-          if (!nodes.nodes.length) clientMode = true;
+          if (!await nodeConnected()) clientMode = true;
         }
         user = 'this computer';
       }
@@ -307,14 +336,19 @@ async function renderPage() {
     if (route.view === 'users') await usersView(main, user!, render);
     else if (route.view === 'settings') await settingsView(main, user!, role, route.sub);
     else if (route.view === 'sync' && isSetupAddress(route.sub || '')) await syncSetupView(main, route.sub || '', { role, user }, render);
-    else if (route.view === 'sync') await syncHubView(main, (route.sub || 'overview') as HubTab, { role, user }, render);
-    else if (route.view === 'folders') await foldersView(main, route.sub!, route.params!, render);
+    else if (route.view === 'sync') await syncHubView(main, (route.sub || 'overview') as HubTab, { role, user }, render, stale);
+    else if (route.view === 'folders' && !route.sub) {
+      // No node signed in: the folders already here, or for a new computer, what it is for.
+      const { folders } = await get<LocalOverview>('/api/local/overview');
+      if (!folders.length) { location.replace('#/welcome'); return; }
+      await syncHubView(main, 'folders', { role, user }, render, stale);
+    } else if (route.view === 'folders') await foldersView(main, route.sub!, route.params!, render, stale);
     else if (route.view === 'welcome') await welcomeView(main, route.sub!);
     else if (route.view === 'vouch') await vouchView(main, route.token!, user!);
     else if (route.view === 'same-account') await sameAccountView(main, route.token!);
     else if (route.view === 'move-home') await moveHomeView(main, route.token!);
     else if (route.view === 'share-in') await shareInView(main);
-    else if (route.view === 'project') await projectView(main, route.name!, route.params!, user!);
+    else if (route.view === 'project') await projectView(main, route.name!, route.params!, user!, stale);
     else await projectsView(main);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
@@ -350,7 +384,7 @@ async function startOfflineSupport() {
 void startOfflineSupport();
 
 installGlobalDrop();
-setUnauthorizedHandler(() => { signOut(); location.hash = '#/login'; });
+setUnauthorizedHandler(() => { signedOut(); location.hash = '#/login'; });
 // Changes to this computer's settings need a passkey made here (only `localhost` can use one).
 async function confirmHere() {
   if (location.hostname !== 'localhost') {

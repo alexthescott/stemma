@@ -185,7 +185,8 @@ Only where the page is served by a node on another device (`instance().kind === 
 - What is kept is what would play: the original for formats browsers play (mp3, m4a, aac, ogg, oga, opus), else the node's compressed `audio` preview. So a wav is never kept at full size.
 - Playback: when the node can't be reached, the player sets `audio.src` to a blob URL made from the kept copy (blob URLs scrub on iOS Safari). While the node answers, it is asked as before.
 - A kept copy is tied to its content hash. A newer version of the file is not fetched on its own: the old copy is shown as "an older version is kept", and its button offers "keep this version offline".
-- When the node answers 401, 403 or 404 for a kept file as it is played, the copy is deleted, the same rule the data cache follows.
+- When the node answers 403 or 404 for a kept file as it is played, the copy is deleted, the same rule the data cache follows. A 401 only means the session ran out: the copy stays.
+- Signing out on purpose deletes kept tracks and files waiting from the share sheet. A session that runs out keeps both for the same person: the page remembers whose they are (`stemma:kept-for` in local storage) and deletes them when someone else signs in on the device.
 - The device-cache screen lists them as "tracks kept offline", with sizes and per-project removal. The service worker's `activate` keeps `stemma-audio-v1` when it clears old caches.
 - No size cap of its own: a refusal from the browser's storage quota stops the download with a message.
 

@@ -1,6 +1,6 @@
 import { h, clear, windowBox, fmtBytes, basename, plural, fmtTime } from './dom.js';
 import { ApiError, get, post } from './api.js';
-import { enc } from './util.js';
+import { enc, errorText } from './util.js';
 import type { ApplyDone, ApplyPlan, FolderBusy, FolderDetail, LocalActivity, PlanConflict, PlanFolders, PlanItem } from './model.js';
 import { act, sameDir, stateLabel, wasCutOff } from './folderkit.js';
 import type { Choices, OnChoose } from './folderkit.js';
@@ -146,12 +146,12 @@ export async function planView(root: HTMLElement, dir: string, kind: string | nu
   const choose: OnChoose = (path, value) => {
     if (applying) return;
     choices[path] = value;
-    draw().catch((e) => { err.textContent = (e as Error).message; });
+    draw().catch((e) => { err.textContent = errorText(e); });
   };
   const showBusy = (b: FolderBusy) => {
     err.textContent = '';
     clear(body);
-    body.append(...busyWindows(dir, b, () => { recheck().catch((e) => { err.textContent = (e as Error).message; }); }));
+    body.append(...busyWindows(dir, b, () => { recheck().catch((e) => { err.textContent = errorText(e); }); }));
   };
   // No plan to show: it was applied already (a reload, or opened from history), or another sync did it.
   const nothingLeft = (now: FolderDetail, title: string) => {

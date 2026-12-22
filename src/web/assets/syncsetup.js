@@ -47,7 +47,7 @@ export async function syncSetupView(root, sub, me, again) {
     const failedIn = (el) => (e) => el.append(h('p', { class: 'error' }, String(e)));
     const jobs = [];
     if (settings)
-        jobs.push(computerSection(mine).then((ws) => computer.append(...ws), failedIn(computer)));
+        jobs.push(computerSection(mine, () => { void again(); }).then((ws) => computer.append(...ws), failedIn(computer)));
     if (mine || hosting) {
         jobs.push(accountsSection({ mine, hosting, refresh: () => { void again(); } }).then((ws) => accounts.append(...ws), failedIn(accounts)));
         if (mine) {

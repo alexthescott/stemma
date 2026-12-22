@@ -1,10 +1,10 @@
+import { afterPull, pullProject } from './jobs.js';
 import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openPushDialog } from './push.js';
 import { errorText, poll } from './util.js';
 import type { HeldNode, HeldNodes, HeldRemoval } from './model.js';
 
-interface SyncStatus { running?: boolean; error?: string }
 
 const WORDS: Record<string, string> = {
   in_sync: 'in step', fast_forward: 'behind', ahead: 'ahead', diverged: 'diverged', new: 'new line',
@@ -47,10 +47,7 @@ export async function heldRow(project: string, onDone: (line?: string) => void):
       btn.disabled = true;
       note.textContent = 'pulling…';
       try {
-        await post(urls.peerSync(project), {});
-        const s = await poll(() => get<SyncStatus>(urls.peerSync(project)), (x) => !x.running, { every: 1500, tries: 600 });
-        if (s?.error) { note.textContent = `failed: ${s.error}`; btn.disabled = false; return; }
-        onDone();
+        afterPull(await pullProject(project), note, () => onDone());
       } catch (err) { note.textContent = errorText(err); btn.disabled = false; }
     } }, 'pull');
     return h('span', { class: 'row' }, btn, note);

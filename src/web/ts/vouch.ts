@@ -3,7 +3,7 @@
 import { h, clear, windowBox } from './dom.js';
 import { get, post, setCsrf } from './api.js';
 import type { SignedIn, SigninHome } from './model.js';
-import { errorText } from './util.js';
+import { FormError, errorText } from './util.js';
 
 /** Where to go once signed in, when sign-in interrupted something (a node asking to vouch). */
 const AFTER_KEY = 'stemma:after-signin';
@@ -112,7 +112,7 @@ export async function sameAccountView(root: HTMLElement, assertion: string) {
   let peer = '';
   try { peer = sessionStorage.getItem('stemma:same-account-peer') || ''; sessionStorage.removeItem('stemma:same-account-peer'); } catch { /* none */ }
   await answerPage(root, 'pair your own node', 'pairing…', async () => {
-    if (!peer) throw new Error('this page does not know which node was being paired. start again from the node\u2019s page.');
+    if (!peer) throw new FormError('this page does not know which node was being paired. start again from the node\u2019s page.');
     return post<{ person: string }>(`/api/nodes/${encodeURIComponent(peer)}/same-account/finish`, { assertion });
   }, (r, status) => {
     status.textContent = `${peer} is now your own node. you appear here as ${r.person}; sync to bring your projects and access over.`;

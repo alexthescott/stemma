@@ -1,9 +1,5 @@
 import { h, whenClosed } from './dom.js';
 import { errorText } from './util.js';
-/** Throw this from `submit` to put a message of your own in the dialog; any other error shows the
- *  server's words (an `ApiError`) or a plain fallback. */
-export class FormError extends Error {
-}
 /** A modal form: title, body, an error line, and cancel / submit buttons. The one place that
  *  clears the error, keeps the button off while the request runs, and shows what went wrong. */
 export function formDialog(o) {
@@ -24,7 +20,7 @@ export function formDialog(o) {
                 await o.submit(close);
             }
             catch (err) {
-                error.textContent = err instanceof FormError ? err.message : errorText(err);
+                error.textContent = errorText(err);
             }
             if (dialog.open)
                 refresh();

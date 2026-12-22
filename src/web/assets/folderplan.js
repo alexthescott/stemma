@@ -1,6 +1,6 @@
 import { h, clear, windowBox, fmtBytes, basename, plural, fmtTime } from './dom.js';
 import { ApiError, get, post } from './api.js';
-import { enc } from './util.js';
+import { enc, errorText } from './util.js';
 import { act, sameDir, stateLabel, wasCutOff } from './folderkit.js';
 import { activityBand, folderProgress } from './foldertransfer.js';
 const conflictText = {
@@ -122,12 +122,12 @@ export async function planView(root, dir, kind) {
         if (applying)
             return;
         choices[path] = value;
-        draw().catch((e) => { err.textContent = e.message; });
+        draw().catch((e) => { err.textContent = errorText(e); });
     };
     const showBusy = (b) => {
         err.textContent = '';
         clear(body);
-        body.append(...busyWindows(dir, b, () => { recheck().catch((e) => { err.textContent = e.message; }); }));
+        body.append(...busyWindows(dir, b, () => { recheck().catch((e) => { err.textContent = errorText(e); }); }));
     };
     // No plan to show: it was applied already (a reload, or opened from history), or another sync did it.
     const nothingLeft = (now, title) => {
