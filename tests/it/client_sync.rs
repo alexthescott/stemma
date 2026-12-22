@@ -1139,6 +1139,26 @@ fn status_remote_reports_pending_behind_and_diverged() {
 }
 
 #[test]
+fn a_push_whose_answer_was_lost_leaves_the_folder_in_step() {
+    let w = signed_in_world();
+    w.put("song.als", b"v1");
+    w.link("shared");
+    w.ok(&["sync"]);
+    let links = w.client_dir.join("links.toml");
+    let before = fs::read(&links).unwrap();
+    w.put("song.als", b"v2");
+    w.ok(&["sync"]);
+    // The node saved v2 but this computer never heard: its link still names v1.
+    fs::write(&links, before).unwrap();
+
+    assert!(w.ok(&["sync"]).contains("Up to date"));
+    let out = w.ok(&["status", "--remote", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["folders"][0]["state"], "synced", "{out}");
+    assert_eq!(w.versions("shared", LINE), 2, "nothing saved twice");
+}
+
+#[test]
 fn purge_erases_files_from_every_version_and_the_folder_keeps_syncing() {
     let w = signed_in_world();
     w.put("song.als", b"project file");

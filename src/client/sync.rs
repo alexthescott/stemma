@@ -196,9 +196,10 @@ fn upload_and_commit(
     send_files(push, link, &session_id, report)?;
 
     if !summarize_upload(http, &session_id, report)? {
+        // The folder is exactly the line's head, even if we did not know that version: the answer
+        // to our own commit was lost, or someone saved the same files.
         report.up_to_date = true;
-        report.behind = line_moved(link, line_head.as_deref());
-        if link.last_synced.is_none() {
+        if line_head.is_some() || link.last_synced.is_none() {
             link.mark_synced(line_head);
         }
         return Ok(std::mem::take(report));
