@@ -72,9 +72,16 @@ fn plan(st: &LocalState) -> Result<Plan, ClientError> {
             continue;
         }
         // Behind: only when bringing the node's versions in replaces nothing of the person's.
-        let report = with_link(st.cfg(), dir, |l| {
+        let report = match with_link(st.cfg(), dir, |l| {
             flow::apply(l, st.cfg(), &BTreeMap::new(), "theirs", flow::Mode::Preview)
-        })?;
+        }) {
+            Ok(report) => report,
+            // One folder that is busy or can't be read does not stop the rest.
+            Err(e) => {
+                out.skipped.push(skip(dir, project, &e.to_string()));
+                continue;
+            }
+        };
         // A file the node moved is a delete whose bytes live on under the new name: copied
         // there, not lost, so it does not make bringing it in need a review.
         let moved = report.here.as_ref().map(|f| &f.moved_away);

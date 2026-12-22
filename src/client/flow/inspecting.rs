@@ -11,6 +11,7 @@ use super::super::sync::connect;
 use super::report::{changes_json, conflicts_json, items_json};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -245,6 +246,52 @@ fn folder_changes(base: &[String], now: &[String]) -> (Vec<String>, Vec<String>)
     (missing_from(base, now), missing_from(now, base))
 }
 
+/// What the folder and its line look like against the version the folder last matched.
+pub struct Look {
+    pub line_gone: bool,
+    /// The line's head on the node (`None`: no versions yet).
+    pub head: Option<String>,
+    pub merged_into: Option<String>,
+    base: Vec<Entry>,
+    local: BTreeMap<String, String>,
+    mine: Vec<reconcile::Change>,
+    folders_added: Vec<String>,
+    folders_removed: Vec<String>,
+}
+
+impl Look {
+    /// Files and empty folders added, edited or removed here.
+    pub fn changes(&self) -> usize {
+        self.mine.len() + self.folders_added.len() + self.folders_removed.len()
+    }
+}
+
+/// The one comparison behind the page, the tray and `status --remote`, so they cannot disagree:
+/// the project's ignore rules, its empty folders, and the hash and version caches.
+pub fn look(
+    link: &Link,
+    cfg: &Path,
+    http: &Http,
+    detail: &Value,
+    last: &str,
+) -> ClientResult<Look> {
+    let id = link_id(&link.dir);
+    let base = base_entries(http, link, cfg, &id, last)?;
+    let here = scan_local(link, cfg, Some(&detail["ignore"]))?;
+    let (folders_added, folders_removed) =
+        folder_changes(&base_dirs(http, link, cfg, &id, last)?, &here.dirs);
+    Ok(Look {
+        line_gone: !line_exists(detail, &link.line),
+        head: line_head(detail, &link.line),
+        merged_into: line_merged_into(detail, &link.line),
+        mine: reconcile::changes_since(&base, &here.hashes),
+        base,
+        local: here.hashes,
+        folders_added,
+        folders_removed,
+    })
+}
+
 /// Compares the folder with the node. Changes nothing but the config directory's caches.
 pub fn inspect(link: &Link, cfg: &Path) -> ClientResult<Inspect> {
     let id = link_id(&link.dir);
@@ -280,15 +327,17 @@ pub fn inspect(link: &Link, cfg: &Path) -> ClientResult<Inspect> {
         }
     };
 
-    let head = line_head(&detail, &link.line);
-    let merged_into = line_merged_into(&detail, &link.line);
-    let base = base_entries(&http, link, cfg, &id, &last)?;
-    let here = scan_local(link, cfg, Some(&detail["ignore"]))?;
-    let local = here.hashes;
-    let mine = reconcile::changes_since(&base, &local);
-    let (folders_added, folders_removed) =
-        folder_changes(&base_dirs(&http, link, cfg, &id, &last)?, &here.dirs);
-    if !line_exists(&detail, &link.line) {
+    let Look {
+        line_gone,
+        head,
+        merged_into,
+        base,
+        local,
+        mine,
+        folders_added,
+        folders_removed,
+    } = look(link, cfg, &http, &detail, &last)?;
+    if line_gone {
         // The line was deleted on the node. Nothing here changes; the person chooses what next.
         let mut out = Inspect::bare(FolderState::LineGone);
         out.base = Some(last);

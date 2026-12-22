@@ -3,7 +3,7 @@ use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::enc;
 use super::super::links::{link_id, Link};
-use super::super::lock::{lock_link, lock_link_now};
+use super::super::lock::{lock_link_now, with_fresh_link};
 use super::super::mergeapply::{apply_plan, PlanApplied, Target};
 use super::super::progress::Progress;
 use super::super::reconcile::{self, Choice, Conflict, FromFolder, Plan, PlanItem};
@@ -122,13 +122,26 @@ pub fn apply_with(
     mode: Mode,
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<ApplyReport> {
-    let id = link_id(&link.dir);
     // A preview never waits: a page asking while another sync runs is told so at once, and
     // follows that one instead.
-    let _lock = match mode {
-        Mode::Apply => lock_link(cfg, &id, "applying a plan")?,
-        Mode::Preview => lock_link_now(cfg, &id, "a plan preview")?,
-    };
+    if mode == Mode::Preview {
+        let _lock = lock_link_now(cfg, &link_id(&link.dir), "a plan preview")?;
+        return apply_held(link, cfg, choices, label, mode, progress);
+    }
+    with_fresh_link(cfg, link, "applying a plan", |link| {
+        apply_held(link, cfg, choices, label, mode, progress)
+    })
+}
+
+fn apply_held(
+    link: &mut Link,
+    cfg: &Path,
+    choices: &BTreeMap<String, Choice>,
+    label: &str,
+    mode: Mode,
+    progress: Option<std::sync::Arc<Progress>>,
+) -> ClientResult<ApplyReport> {
+    let id = link_id(&link.dir);
     let last = link.last_synced.clone().ok_or_else(|| {
         ClientError::Refused(
             "this folder has never been synced, so there is nothing to merge".into(),
@@ -211,8 +224,7 @@ pub fn open_theirs(
 
 pub fn stash_update(link: &mut Link, cfg: &Path) -> ClientResult<StashRecord> {
     let id = link_id(&link.dir);
-    let rec = {
-        let _lock = lock_link(cfg, &id, "setting changes aside")?;
+    let rec = with_fresh_link(cfg, link, "setting changes aside", |link| {
         let last = link.last_synced.clone().ok_or_else(|| {
             ClientError::Refused(
                 "this folder has never been synced, so there is nothing to stash".into(),
@@ -225,8 +237,8 @@ pub fn stash_update(link: &mut Link, cfg: &Path) -> ClientResult<StashRecord> {
             id: &last,
             files: &base,
         };
-        stash::take(Path::new(&link.dir), cfg, &id, base, &files)?
-    };
+        stash::take(Path::new(&link.dir), cfg, &id, base, &files)
+    })?;
     // The folder is moved to the node's version by the existing hard pull, which keeps anything
     // it replaces in the recovery folder too.
     down::mirror_once(link, cfg, down::Mirror::Apply, crate::client::Voice::Quiet)?;
@@ -250,11 +262,26 @@ pub fn reapply(
     choices: &BTreeMap<String, Choice>,
     mode: Mode,
 ) -> ClientResult<ApplyReport> {
+    if mode == Mode::Preview {
+        let _lock = lock_link_now(
+            cfg,
+            &link_id(&link.dir),
+            "a preview of putting changes back",
+        )?;
+        return reapply_held(link, cfg, choices, mode);
+    }
+    with_fresh_link(cfg, link, "putting changes back", |link| {
+        reapply_held(link, cfg, choices, mode)
+    })
+}
+
+fn reapply_held(
+    link: &mut Link,
+    cfg: &Path,
+    choices: &BTreeMap<String, Choice>,
+    mode: Mode,
+) -> ClientResult<ApplyReport> {
     let id = link_id(&link.dir);
-    let _lock = match mode {
-        Mode::Apply => lock_link(cfg, &id, "putting changes back")?,
-        Mode::Preview => lock_link_now(cfg, &id, "a preview of putting changes back")?,
-    };
     let rec = stash::load(cfg, &id)
         .ok_or_else(|| ClientError::Refused("there is no stash waiting for this folder".into()))?;
     let (http, detail, _) = connect(link, cfg)?;
@@ -332,6 +359,7 @@ pub fn take_theirs(
                 // The push went to its own line; the folder goes on following the original.
                 link.line = original_line;
                 link.last_synced = head;
+                super::super::links::store_one(cfg, link)?;
             }
         }
     }

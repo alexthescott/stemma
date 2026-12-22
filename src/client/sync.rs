@@ -10,7 +10,7 @@ use super::down::Entry;
 use super::error::{ClientError, ClientResult};
 use super::http::{enc, Http};
 use super::links::{link_id, Link};
-use super::lock::lock_fresh;
+use super::lock::with_fresh_link;
 use super::progress::Progress;
 use super::reply::{field_strings, field_u64};
 use super::resume;
@@ -117,8 +117,11 @@ pub(super) fn connect(link: &Link, cfg: &Path) -> ClientResult<(Http, Value, Str
 }
 
 pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Report> {
+    with_fresh_link(cfg, link, "a sync", |link| sync_once_held(link, cfg, opts))
+}
+
+fn sync_once_held(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Report> {
     let id = link_id(&link.dir);
-    let _lock = lock_fresh(cfg, link, "a sync")?;
     // Interrupted writes of the hash cache (or any config file) leave temp files behind.
     creds::sweep_stale_tmp(cfg, creds::STALE_TMP_AGE);
     let progress = opts.progress.clone().unwrap_or_default();

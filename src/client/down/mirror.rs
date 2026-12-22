@@ -1,7 +1,7 @@
 use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
 use super::super::localcopy::InFolder;
-use super::super::lock::lock_fresh;
+use super::super::lock::with_fresh_link;
 use super::super::scan;
 use super::super::sync::connect;
 use super::super::Voice;
@@ -278,8 +278,18 @@ pub fn mirror_once(
     mode: Mirror,
     voice: Voice,
 ) -> ClientResult<MirrorReport> {
+    with_fresh_link(cfg, link, "bringing in the node's version", |link| {
+        mirror_once_held(link, cfg, mode, voice)
+    })
+}
+
+fn mirror_once_held(
+    link: &mut Link,
+    cfg: &Path,
+    mode: Mirror,
+    voice: Voice,
+) -> ClientResult<MirrorReport> {
     let id = link_id(&link.dir);
-    let _lock = lock_fresh(cfg, link, "bringing in the node's version")?;
     let (http, detail, _) = connect(link, cfg)?;
     super::super::sync::follow_purges(&http, link);
 

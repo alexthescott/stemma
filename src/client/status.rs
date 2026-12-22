@@ -1,14 +1,9 @@
 //! `stemma status`. Read-only: nothing here changes anything on disk.
 
-use super::down::Entry;
-use super::error::{ClientError, ClientResult};
+use super::error::ClientResult;
 use super::links::{link_id, Link, Links};
-use super::{creds, http::enc, scan};
-use crate::ingest::IgnoreRules;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::SystemTime;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -236,20 +231,6 @@ pub enum RemoteCheck {
     Error(String),
 }
 
-/// Files in `local` (path -> hash) that differ from `base`: new, edited or missing.
-pub fn count_changes(base: &[Entry], local: &BTreeMap<String, String>) -> usize {
-    let base: BTreeMap<&str, &str> = base
-        .iter()
-        .map(|e| (e.path.as_str(), e.hash.as_str()))
-        .collect();
-    let changed = local
-        .iter()
-        .filter(|(p, h)| base.get(p.as_str()).is_none_or(|b| b != &h.as_str()))
-        .count();
-    let missing = base.keys().filter(|p| !local.contains_key(**p)).count();
-    changed + missing
-}
-
 /// `last` is the version this folder last matched.
 pub fn classify(last: &str, check: &RemoteCheck) -> (FolderState, Option<usize>, Option<String>) {
     match check {
@@ -288,8 +269,8 @@ pub fn apply_remote(status: &mut Status, links: &Links, checks: &[Option<RemoteC
     }
 }
 
-/// Read-only: hashes the folder using the cache but never writes it. An unreachable server is
-/// `Offline`; anything else that stops the check is an `Error`.
+/// Changes nothing but the caches in the config directory. An unreachable server is `Offline`;
+/// anything else that stops the check is an `Error`.
 pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
     match compare_with_server(link, last, cfg) {
         Ok(check) => check,
@@ -302,66 +283,21 @@ pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
 /// is not read. Only the tray asks, so only where there is one.
 #[cfg(any(target_os = "macos", windows))]
 pub fn line_head(link: &Link, cfg: &Path) -> ClientResult<Option<String>> {
-    let (_, entry) = line_on_server(link, cfg)?;
-    Ok(entry.and_then(|l| l["head"].as_str().map(str::to_owned)))
-}
-
-/// The folder's line as the node's project detail lists it.
-fn line_on_server(
-    link: &Link,
-    cfg: &Path,
-) -> ClientResult<(super::http::Http, Option<serde_json::Value>)> {
-    let creds = creds::load(cfg)?;
-    let entry = creds.servers.get(&link.server).ok_or_else(|| {
-        ClientError::SignIn(format!("not signed in; run: stemma login {}", link.server))
-    })?;
-    let http = super::nodes::http_for(&link.server, entry)?;
-    let detail = http.get(&format!("/api/projects/{}", enc(&link.project)))?;
-    match detail.status {
-        401 => {
-            return Err(ClientError::SignIn(format!(
-                "sign-in expired; run: stemma login {}",
-                link.server
-            )))
-        }
-        404 => {
-            return Err(ClientError::Server {
-                status: 404,
-                message: "the project no longer exists, or you lost access".into(),
-            })
-        }
-        _ if !detail.ok() => return Err(detail.error()),
-        _ => {}
-    }
-    let entry = detail.body["lines"].as_array().and_then(|a| {
-        a.iter()
-            .find(|l| l["name"].as_str() == Some(link.line.as_str()))
-            .cloned()
-    });
-    Ok((http, entry))
+    let (_, detail, _) = super::sync::connect(link, cfg)?;
+    Ok(super::down::line_head(&detail, &link.line))
 }
 
 fn compare_with_server(link: &Link, last: &str, cfg: &Path) -> ClientResult<RemoteCheck> {
-    let (http, entry) = line_on_server(link, cfg)?;
-    let entry = entry.as_ref();
-    let head = entry.and_then(|l| l["head"].as_str().map(str::to_owned));
-    let merged_into = entry.and_then(|l| l["merged_into"].as_str().map(str::to_owned));
-    let line_gone = entry.is_none();
-    let base = super::down::fetch_manifest(&http, &link.project, last)?;
-    let id = link_id(&link.dir);
-    let started = SystemTime::now();
-    let sc = scan::scan(Path::new(&link.dir), &IgnoreRules::default())?;
-    let mut cache = scan::load_cache(cfg, &id);
-    let hashed = scan::hash_files(&sc.files, &mut cache, started, |_, _| {})?;
-    let local: BTreeMap<String, String> = hashed.into_iter().map(|h| (h.rel, h.hash)).collect();
-    let changes = count_changes(&base, &local);
-    if line_gone {
+    let (http, detail, _) = super::sync::connect(link, cfg)?;
+    let look = super::flow::look(link, cfg, &http, &detail, last)?;
+    let changes = look.changes();
+    if look.line_gone {
         return Ok(RemoteCheck::LineGone { changes });
     }
     Ok(RemoteCheck::Checked {
-        head,
+        head: look.head,
         changes,
-        merged_into,
+        merged_into: look.merged_into,
     })
 }
 
@@ -488,6 +424,7 @@ mod tests {
         assert_eq!(url("[fd7a::1]:9000"), "http://[fd7a::1]:9000");
     }
 
+    use super::super::creds;
     use super::super::links::Link;
     use super::*;
 
@@ -639,27 +576,6 @@ mod tests {
         let j = serde_json::to_value(&s).unwrap();
         assert_eq!(j["host"]["state"], "drive_missing");
         assert_eq!(j["folders"], serde_json::json!([]));
-    }
-
-    fn entry(p: &str, h: &str) -> Entry {
-        Entry {
-            path: p.into(),
-            size: 1,
-            hash: h.into(),
-            executable: false,
-        }
-    }
-
-    #[test]
-    fn counts_new_edited_and_missing_files() {
-        let base = [entry("a", "1"), entry("b", "2"), entry("c", "3")];
-        let local: BTreeMap<String, String> = [("a", "1"), ("b", "X"), ("d", "4")]
-            .into_iter()
-            .map(|(p, h)| (p.to_owned(), h.to_owned()))
-            .collect();
-        // b edited, d new, c missing.
-        assert_eq!(count_changes(&base, &local), 3);
-        assert_eq!(count_changes(&[], &BTreeMap::new()), 0);
     }
 
     #[test]

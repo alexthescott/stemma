@@ -46,6 +46,24 @@ pub(crate) fn lock_fresh(
     Ok(held)
 }
 
+/// Runs `f` on the link as it is once the folder's lock is held ([`lock_fresh`]), and saves what it
+/// changed before letting go, so nobody can write back an older copy or read one. Saved on failure
+/// too: a purge followed on the way is still right.
+pub(crate) fn with_fresh_link<T>(
+    cfg: &Path,
+    link: &mut super::links::Link,
+    what: &str,
+    f: impl FnOnce(&mut super::links::Link) -> ClientResult<T>,
+) -> ClientResult<T> {
+    let _held = lock_fresh(cfg, link, what)?;
+    let before = link.clone();
+    let out = f(link);
+    if *link != before {
+        super::links::store_one(cfg, link)?;
+    }
+    out
+}
+
 /// For a plan preview, which follows the running sync instead of waiting.
 pub(crate) fn lock_link_now(cfg: &Path, id: &str, what: &str) -> ClientResult<LinkLock> {
     lock_link_waiting(cfg, id, what, std::time::Duration::ZERO)
@@ -255,6 +273,42 @@ mod tests {
         assert!(got.is_ok(), "waited instead of refusing");
         assert!(started.elapsed() >= Duration::from_millis(300));
         t.join().unwrap();
+    }
+
+    #[test]
+    fn a_stale_copy_of_a_link_is_never_written_back() {
+        use super::super::links;
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path();
+        let old = links::Link {
+            dir: "/music".into(),
+            server: "http://node".into(),
+            project: "music".into(),
+            line: "me@here".into(),
+            last_synced: Some("old".into()),
+            last_synced_at: None,
+        };
+        links::update(cfg, |all| all.add(old.clone())).unwrap();
+        let mut newer = old.clone();
+        newer.last_synced = Some("new".into());
+        links::store_one(cfg, &newer).unwrap();
+        let saved = || links::load(cfg).unwrap().links[0].last_synced.clone();
+
+        let mut stale = old;
+        with_fresh_link(cfg, &mut stale, "a sync", |l| {
+            assert_eq!(l.last_synced.as_deref(), Some("new"));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(saved().as_deref(), Some("new"));
+
+        // What it learned before failing is kept.
+        let failed: ClientResult<()> = with_fresh_link(cfg, &mut stale, "a sync", |l| {
+            l.last_synced = Some("purged".into());
+            Err(ClientError::Refused("no".into()))
+        });
+        assert!(failed.is_err());
+        assert_eq!(saved().as_deref(), Some("purged"));
     }
 
     #[test]

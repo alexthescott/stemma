@@ -1139,6 +1139,26 @@ fn status_remote_reports_pending_behind_and_diverged() {
 }
 
 #[test]
+fn status_remote_counts_as_the_page_does() {
+    let w = signed_in_world();
+    w.put("song.als", b"v1");
+    w.link("shared");
+    w.ok(&["sync"]);
+    let folder = || -> serde_json::Value {
+        let out = w.ok(&["status", "--remote", "--json"]);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        v["folders"][0].clone()
+    };
+    // What the project ignores is not unsynced work.
+    w.store_ok(&["project", "ignore", "shared", "--add", "*.bak"]);
+    w.put("song.bak", b"old");
+    assert_eq!(folder()["state"], "synced");
+    // An empty folder is.
+    fs::create_dir(w.folder.join("Takes")).unwrap();
+    assert_eq!(folder()["state"], "pending");
+}
+
+#[test]
 fn a_push_whose_answer_was_lost_leaves_the_folder_in_step() {
     let w = signed_in_world();
     w.put("song.als", b"v1");

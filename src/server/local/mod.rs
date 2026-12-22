@@ -419,15 +419,13 @@ async fn blocking<T: Send + 'static>(
     super::error::blocking(f).await?.map_err(api_err)
 }
 
+/// `f` gets the link as saved now; the engines it calls save what they change (`with_fresh_link`).
 fn with_link<T>(
     cfg: &Path,
     dir: &str,
     f: impl FnOnce(&mut Link) -> Result<T, ClientError>,
 ) -> Result<T, ClientError> {
-    let mut link = find_link(cfg, dir)?;
-    let result = f(&mut link);
-    links::store_one(cfg, &link)?;
-    result
+    f(&mut find_link(cfg, dir)?)
 }
 
 fn resumable_dir(cfg: &Path, dir: &str) -> Option<String> {
@@ -595,9 +593,11 @@ mod job_tests {
         };
         links::update(cfg.path(), |all| all.add(link("/m/one"))).unwrap();
         with_link(cfg.path(), "/m/one", |l| {
-            links::update(cfg.path(), |all| all.add(link("/m/two")))?;
-            l.last_synced = Some("v2".into());
-            Ok(())
+            crate::client::lock::with_fresh_link(cfg.path(), l, "a sync", |l| {
+                links::update(cfg.path(), |all| all.add(link("/m/two")))?;
+                l.last_synced = Some("v2".into());
+                Ok(())
+            })
         })
         .unwrap();
         let now = links::load(cfg.path()).unwrap();
@@ -758,7 +758,13 @@ mod events_tests {
         assert_eq!(busy, Some(vec![dir.clone()]));
         let same = st.tell_if_busy_changed(busy.as_deref());
         drop(held);
-        let idle = st.tell_if_busy_changed(same.as_deref());
+        // A program another test is starting can hold a copy of the lock for a moment.
+        let give_up = std::time::Instant::now() + Duration::from_secs(5);
+        let mut idle = st.tell_if_busy_changed(same.as_deref());
+        while idle == same && std::time::Instant::now() < give_up {
+            std::thread::sleep(Duration::from_millis(20));
+            idle = st.tell_if_busy_changed(idle.as_deref());
+        }
         assert_eq!(idle, Some(vec![]));
 
         let mut count = 0;

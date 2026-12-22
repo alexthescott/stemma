@@ -94,7 +94,6 @@ pub fn cli(req: &CliRequest, cfg: &Path) -> Result<(), Box<dyn std::error::Error
         .into());
     };
     let out = run_action(req, &mut all.links[i], cfg)?;
-    links::store_one(cfg, &all.links[i])?;
     println!("{}", serde_json::to_string_pretty(&out)?);
     Ok(())
 }

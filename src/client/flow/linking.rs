@@ -4,7 +4,7 @@ use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::enc;
 use super::super::links::{link_id, Link};
-use super::super::lock::lock_link;
+use super::super::lock::with_fresh_link;
 use super::super::mergeapply::{apply_plan, Target};
 use super::super::progress::Progress;
 use super::super::reconcile::{self, Choice};
@@ -201,8 +201,18 @@ pub fn adopt(
     choices: &BTreeMap<String, Choice>,
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<()> {
+    with_fresh_link(cfg, link, "linking", |link| {
+        adopt_held(link, cfg, choices, progress)
+    })
+}
+
+fn adopt_held(
+    link: &mut Link,
+    cfg: &Path,
+    choices: &BTreeMap<String, Choice>,
+    progress: Option<std::sync::Arc<Progress>>,
+) -> ClientResult<()> {
     let id = link_id(&link.dir);
-    let _lock = lock_link(cfg, &id, "linking")?;
     let progress = progress.unwrap_or_default();
     let _mirror = super::super::progress::mirror_for(cfg, &id, "down", &progress);
     let (http, detail, _) = connect(link, cfg)?;
@@ -290,10 +300,7 @@ pub fn follow(
         down::pull_with(&mut link, cfg, crate::client::Voice::Quiet, progress).map(|_| ())
     };
     match done {
-        Ok(_) => {
-            links::store_one(cfg, &link)?;
-            Ok(link)
-        }
+        Ok(_) => Ok(link),
         Err(e) => {
             // A transfer that was cut off keeps its link, so the folder shows what it has and can
             // carry on. Anything else leaves no half-made link behind.

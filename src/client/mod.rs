@@ -585,12 +585,10 @@ fn sync_one(link: &mut links::Link, mode: SyncMode, yes: bool, dir: &Path) -> Cl
                 Voice::Narrate,
             )?;
             down::print_mirror_report(link, &report);
-            links::store_one(dir, link)?;
         }
         SyncMode::Down => {
             let report = down::pull_once(link, dir, Voice::Narrate)?;
             down::print_report(link, &report);
-            links::store_one(dir, link)?;
         }
         SyncMode::Up {
             force,
@@ -603,7 +601,6 @@ fn sync_one(link: &mut links::Link, mode: SyncMode, yes: bool, dir: &Path) -> Cl
             };
             let report = sync::sync_once(link, dir, &opts)?;
             print_report(link, &report);
-            links::store_one(dir, link)?;
             if erase_removed && !report.removed_paths.is_empty() {
                 println!(
                     "\nThe {} file(s) that sync just left out are still in older versions on the server.",

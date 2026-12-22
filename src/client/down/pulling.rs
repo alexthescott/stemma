@@ -1,7 +1,7 @@
 use super::super::creds;
 use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
-use super::super::lock::lock_fresh;
+use super::super::lock::with_fresh_link;
 use super::super::progress::Progress;
 use super::super::resume;
 use super::super::scan;
@@ -58,8 +58,18 @@ pub fn pull_with(
     voice: Voice,
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<Report> {
+    with_fresh_link(cfg, link, "a pull", |link| {
+        pull_with_held(link, cfg, voice, progress)
+    })
+}
+
+fn pull_with_held(
+    link: &mut Link,
+    cfg: &Path,
+    voice: Voice,
+    progress: Option<std::sync::Arc<Progress>>,
+) -> ClientResult<Report> {
     let id = link_id(&link.dir);
-    let _lock = lock_fresh(cfg, link, "a pull")?;
     // Interrupted writes of the hash cache (or any config file) leave temp files behind.
     creds::sweep_stale_tmp(cfg, creds::STALE_TMP_AGE);
     // Whatever the transfer counts is also written for the tray and `status`, while it runs.
