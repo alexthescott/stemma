@@ -680,9 +680,9 @@ fn backup_command(root: &Path, args: &BackupArgs) -> CliResult {
             );
         }
         return Err(format!(
-            "the store is missing {} objects its history needs, so --mirror removed nothing from \
-             the backup and kept its previous database (the backup may hold the only good copies). \
-             Run `stemma verify`, and check that this is the right store",
+            "the store is missing {} objects its history needs, so the backup was not completed: \
+             nothing was removed from it and it keeps its previous database (it may hold the only \
+             good copies). Run `stemma verify`, and check that this is the right store",
             report.missing.len()
         )
         .into());
@@ -718,9 +718,10 @@ fn copy_store(from: &DataDir, to: &Path) -> CliResult {
     })?;
     if !report.is_ok() {
         return Err(format!(
-            "{} has {} damaged object(s), so nothing was switched. Run `stemma verify --data-dir {}`",
+            "{} has {} damaged and {} missing object(s), so nothing was switched. Run `stemma verify --data-dir {}`",
             from.root().display(),
             report.corrupt.len(),
+            report.missing.len(),
             from.root().display()
         )
         .into());

@@ -177,14 +177,12 @@ pub fn backup(
         return Ok(report);
     }
 
-    if opts.mirror {
-        // Pruning needs a whole store: one that lost files (or the wrong store) would take the
-        // backup's good copies with it.
-        report.missing = missing_from_source(&new_db, &to, &ids)?;
-        if !report.missing.is_empty() {
-            let _ = fs::remove_file(&new_db);
-            return Ok(report);
-        }
+    // A store that lost files (or the wrong store) is not a backup to report as done, and pruning
+    // against it would take the backup's good copies with it.
+    report.missing = missing_from_source(&new_db, &to, &ids)?;
+    if !report.missing.is_empty() {
+        let _ = fs::remove_file(&new_db);
+        return Ok(report);
     }
     install_database(&new_db, &dest_real)?;
     if opts.mirror {
@@ -745,6 +743,25 @@ mod tests {
         for id in &before {
             assert!(object_store(&dest).has(id).unwrap(), "{id} was pruned");
         }
+        assert_eq!(fs::read(dest.join("meta.db")).unwrap(), good_db);
+    }
+
+    #[test]
+    fn a_plain_backup_of_a_store_that_lost_objects_is_not_reported_as_done() {
+        let (d, dd, mut repo) = store();
+        let pid = repo.create_project("album").unwrap();
+        commit(&mut repo, pid, &[("a.txt", b"alpha")], "v1");
+        let dest = d.path().join("bk");
+        run(&dd, &dest, &BackupOptions::default()).unwrap();
+        let good_db = fs::read(dest.join("meta.db")).unwrap();
+
+        commit(&mut repo, pid, &[("b.txt", b"bravo")], "v2");
+        let lost = Hash::of(b"bravo");
+        fs::remove_file(object_store(dd.root()).path_for(&lost)).unwrap();
+
+        let r = run(&dd, &dest, &BackupOptions::default()).unwrap();
+        assert_eq!(r.missing, vec![lost]);
+        assert!(!r.is_ok());
         assert_eq!(fs::read(dest.join("meta.db")).unwrap(), good_db);
     }
 }

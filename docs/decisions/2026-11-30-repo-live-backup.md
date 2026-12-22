@@ -11,7 +11,7 @@ The backup is taken live, and is safe because of the order of its steps:
 * Objects are immutable and named by their hash, so copying one can never race with a writer.
 * The database is copied first, with SQLite's `VACUUM INTO` (a consistent snapshot). Objects are listed after it. The store writes objects before the rows that mention them, so every object the copied database refers to is already on disk when the listing runs.
 * Nothing is placed at a final path until it is complete and fsynced. The new database goes in last, so an interrupted backup leaves the previous backup whole.
-* A damaged source (an object failing its hash) keeps the previous database in place. `--mirror` (removing objects the store no longer has) runs only when the store holds everything its history needs; otherwise a store that lost files, or the wrong store, would take the backup's good copies with it.
+* A damaged source (an object failing its hash) or an incomplete one (an object its history needs is not there) keeps the previous database in place and the backup fails, with or without `--mirror`. `--mirror` (removing objects the store no longer has) runs only after that check; otherwise a store that lost files, or the wrong store, would take the backup's good copies with it. The same check guards `move-store` and `restore-store`.
 * The destination must be empty or already hold the `BACKUP` marker, and a missing parent folder (an unplugged drive) is never created.
 
 The backup is itself a data directory: `stemma verify --data-dir <backup>` checks it, and restoring is pointing `--data-dir` at it or copying it back.
