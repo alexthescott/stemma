@@ -17,4 +17,9 @@ ignore = [
   # fix then is a newer tray-icon on gtk 0.20+.
   "RUSTSEC-2024-0429",
   "RUSTSEC-2024-0370",
+
+  # chrono (unmaintained) is an optional feature of serde_with that nothing turns on, so it is in
+  # Cargo.lock and never compiled: `cargo tree --target all -i chrono` shows nothing. Remove when it
+  # leaves the lockfile; if that command ever shows a user, this exception no longer holds.
+  "RUSTSEC-2026-0543",
 ]

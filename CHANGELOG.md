@@ -5,6 +5,61 @@ release may change how things work, but never what is already stored: a store ma
 is always opened (and upgraded) by a newer one, and a newer store is refused by an older release rather
 than damaged.
 
+## 0.0.4 (2026-12-21)
+
+A reliability release: fixes for uploads, syncing, purging and phone screens, and faster history and
+page loads. Nothing about how things are stored has changed since 0.0.3.
+
+**Faster**
+
+- A folder's history and the "added" and "changed" dates no longer open every file list each time.
+- Browser uploads and text edits are written to disk once per save instead of once per file.
+- The page loads its parts together, and moving a file or folder copies the file tree once.
+
+**Privacy and safety**
+
+- A public link made before a purge could still list and play the purged file. A purge now moves the
+  project's links to the rewritten version, and ends any link to a purged file.
+- Saving, deleting, purging and clean-up running at the same moment can no longer leave a version that
+  points at removed files.
+- `verify` reports damaged files and carries on. A backup fails when the store has lost files.
+- The copy of the database kept before an upgrade only gets its name once it is complete.
+- Passkey password checks are counted before they are made.
+
+**Uploads and storage**
+
+- An upload that lost its connection while finishing now finishes, instead of being taken for done.
+- Conversions and browser text edits count toward the storage limit, and large ones are no longer
+  refused at 2 MB.
+- A file that is also a folder in the same upload is listed as a problem before saving, not an error
+  after.
+- Leftover temporary files are removed at start and by `gc --delete`.
+
+**Syncing**
+
+- A folder stays in step when the answer to its push was lost.
+- One transfer runs per node at a time, and it says what a pull left out.
+- A pull stops at the first failure.
+- `link --create` no longer leaves an empty project behind when the folder can't be linked.
+- The tray, `status --remote` and the web page compare folders the same way.
+
+**In the browser**
+
+- Buttons, pickers, dialogs and long titles stay inside their frame on phones.
+- A session that runs out keeps your offline tracks and shared files. Signing out, or someone else
+  signing in, clears them.
+- The sync page says what it could not read instead of showing it as in step.
+- Better keyboard and screen reader support in dialogs, sliders and page changes.
+- The second folder overview is gone; connecting a node opens the ordinary sync page.
+- `stemma log` prints dates as local time.
+
+**Known issues**
+
+- Share into Stemma has only been tried with a test request, not on a real iPhone.
+- Windows: block cloning on ReFS and Dev Drive has not run on a real volume yet; on any failure Stemma
+  stores the file as before (`docs/known-bugs.md`).
+- The window has been tested on macOS only.
+
 ## 0.0.3 (2026-12-20)
 
 A store opened by 0.0.3 is upgraded in place (a copy of the database is kept first). After that,
