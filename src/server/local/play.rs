@@ -2,7 +2,7 @@
 //! folder"). Only audio, and only a file whose content hash is the one asked for.
 
 use super::super::error::ApiError;
-use super::super::files::{parse_range, produce_file, RangeSpec};
+use super::super::files::{parse_range, produce_file, wanted_range, RangeSpec};
 use super::local_files::content_type;
 use super::{blocking, LocalState};
 use crate::client::localcopy::{self, Found, Want};
@@ -81,10 +81,7 @@ pub(super) async fn get_play(
     let Found::Here { file, size } = found else {
         return Err(ApiError::not_found("not in a synced folder"));
     };
-    let range = parse_range(
-        headers.get(header::RANGE).and_then(|v| v.to_str().ok()),
-        size,
-    );
+    let range = parse_range(wanted_range(&headers, None), size);
     let (status, start, end) = match range {
         RangeSpec::Unsatisfiable => {
             return Ok((

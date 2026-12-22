@@ -114,6 +114,17 @@ pub enum RangeSpec {
 
 /// Single-range `Range: bytes=…`. Multi-range and malformed headers are
 /// ignored (full response), as RFC 9110 allows.
+/// The `Range` to answer. With `If-Range` naming anything but this exact content, the browser holds
+/// part of an older file and must get all of the new one.
+pub fn wanted_range<'a>(h: &'a HeaderMap, etag: Option<&str>) -> Option<&'a str> {
+    let stale = h
+        .get(header::IF_RANGE)
+        .is_some_and(|v| etag.is_none_or(|e| v.as_bytes() != e.as_bytes()));
+    h.get(header::RANGE)
+        .filter(|_| !stale)
+        .and_then(|v| v.to_str().ok())
+}
+
 pub fn parse_range(header: Option<&str>, size: u64) -> RangeSpec {
     let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
         return RangeSpec::Full;
@@ -253,10 +264,7 @@ pub fn respond(
     let mut res = if client_has(req_headers, &etag) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        let range = parse_range(
-            req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()),
-            size,
-        );
+        let range = parse_range(wanted_range(req_headers, Some(&etag)), size);
         build(state, source, size, range, meta)
     };
     let h = res.headers_mut();
@@ -487,6 +495,18 @@ mod tests {
         assert!(!csp.contains("sandbox"));
         assert!(csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'self'"));
         assert_eq!(frame, "SAMEORIGIN");
+    }
+
+    #[test]
+    fn a_range_of_an_older_file_gets_the_whole_new_one() {
+        let mut h = HeaderMap::new();
+        h.insert(header::RANGE, HeaderValue::from_static("bytes=5-"));
+        assert_eq!(wanted_range(&h, Some("\"new\"")), Some("bytes=5-"));
+        h.insert(header::IF_RANGE, HeaderValue::from_static("\"new\""));
+        assert_eq!(wanted_range(&h, Some("\"new\"")), Some("bytes=5-"));
+        assert_eq!(wanted_range(&h, None), None);
+        h.insert(header::IF_RANGE, HeaderValue::from_static("\"old\""));
+        assert_eq!(wanted_range(&h, Some("\"new\"")), None);
     }
 
     #[test]

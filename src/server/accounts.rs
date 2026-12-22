@@ -172,7 +172,11 @@ pub struct PasswordChange {
 
 /// Rate-limited per account. Asked on changes to your own account so a session left open somewhere
 /// can't take it.
-async fn verify_current_password(state: &AppState, s: &Session, current: String) -> ApiResult<()> {
+pub(super) async fn verify_current_password(
+    state: &AppState,
+    s: &Session,
+    current: String,
+) -> ApiResult<()> {
     let key = format!("pw:{}", s.user_id);
     begin_attempt(state, &key)?;
     let name = s.name.clone();

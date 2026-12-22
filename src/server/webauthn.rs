@@ -6,7 +6,6 @@ use super::locality::Browser;
 use super::session::{self, ClientIp, Session};
 use super::{issue_session, AppState};
 use crate::model::to_hex as hex;
-use crate::server::error::blocking;
 use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -289,27 +288,7 @@ pub(super) async fn register_start(
             "passkeys can only be added from a signed-in browser",
         ));
     }
-    let key = format!("pw:{}", s.user_id);
-    if let Err(wait) = state.limiter().check(&key, std::time::Instant::now()) {
-        return Err(ApiError::too_many(
-            format!("too many attempts; try again in {wait}s"),
-            wait,
-        ));
-    }
-    let name = s.name.clone();
-    let stored = state.with_repo(move |r| r.user_for_login(&name)).await?;
-    let Some((_, phc)) = stored else {
-        return Err(ApiError::unauthorized());
-    };
-    let password = body.password;
-    let ok = blocking(move || super::auth::verify_password(&password, &phc)).await?;
-    if !ok {
-        state
-            .limiter()
-            .record_failure(&key, std::time::Instant::now());
-        return Err(ApiError::forbidden("password is wrong"));
-    }
-    state.limiter().reset(&key);
+    super::accounts::verify_current_password(&state, &s, body.password).await?;
     let user_id = s.user_id;
     let (handle, stored) = state
         .with_repo(move |r| {
