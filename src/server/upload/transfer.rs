@@ -1,5 +1,6 @@
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
+use super::super::storage::Room;
 use super::super::AppState;
 use super::{classify, refuse_bad_name, skip_ignored, with_upload, Staged, Verdict};
 use crate::store::ingest_reader;
@@ -43,12 +44,27 @@ pub(super) async fn pump(body: Body, tx: mpsc::Sender<Bytes>) -> ApiResult<()> {
     Ok(())
 }
 
+/// [`pump`] for a body whose length may be unknown: the room it takes is held as it arrives.
+async fn pump_into(body: Body, tx: mpsc::Sender<Bytes>, room: &mut Room) -> ApiResult<()> {
+    let mut stream = body.into_data_stream();
+    let mut total = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|_| ApiError::bad_request("upload was interrupted"))?;
+        total += bytes.len() as u64;
+        room.grow_to(total).await?;
+        if tx.send(bytes).await.is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn drain(body: Body) {
     let mut stream = body.into_data_stream();
     while stream.next().await.is_some() {}
 }
 
-async fn ingest_stream(state: &AppState, body: Body) -> ApiResult<Staged> {
+async fn ingest_stream(state: &AppState, body: Body, room: &mut Room) -> ApiResult<Staged> {
     let permit = state.try_stream_slot().ok_or_else(ApiError::busy)?;
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     let st = state.clone();
@@ -62,7 +78,7 @@ async fn ingest_stream(state: &AppState, body: Body) -> ApiResult<Staged> {
             },
         )
     });
-    let pumped = pump(body, tx).await;
+    let pumped = pump_into(body, tx, room).await;
     let rec = worker.await.map_err(ApiError::internal)??;
     pumped?;
     Ok(Staged {
@@ -94,6 +110,7 @@ pub(super) async fn spool_to_file(
     state: &AppState,
     body: Body,
     dest: std::path::PathBuf,
+    room: &mut Room,
 ) -> ApiResult<()> {
     let permit = state.try_stream_slot().ok_or_else(ApiError::busy)?;
     let (tx, rx) = mpsc::channel::<Bytes>(4);
@@ -113,7 +130,7 @@ pub(super) async fn spool_to_file(
         // discards it (stale temp files are swept at startup).
         Ok(())
     });
-    let pumped = pump(body, tx).await;
+    let pumped = pump_into(body, tx, room).await;
     let written = worker.await.map_err(ApiError::internal)?;
     pumped?;
     written.map_err(ApiError::internal)?;
@@ -126,7 +143,8 @@ pub struct FileParams {
     path: String,
 }
 
-/// The size a client announced for a request body (0 when it didn't say).
+/// The size a client announced for a request body (0 when it didn't say; [`Room::grow_to`] then
+/// counts it as it arrives).
 pub(super) fn announced_len(h: &axum::http::HeaderMap) -> u64 {
     h.get(axum::http::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -155,21 +173,19 @@ pub async fn put_file(
         }
         Verdict::Keep(path) => {
             // Refuse before a byte is stored when the file can't fit under the storage limit.
-            if let Err(e) = state.reserve_room(announced).await {
-                drain(body).await;
-                return Err(e);
-            }
-            let staged = match ingest_stream(&state, body).await {
-                Ok(s) => s,
+            let mut room = match state.hold_room(announced).await {
+                Ok(room) => room,
                 Err(e) => {
-                    state.release_room(announced);
+                    drain(body).await;
                     return Err(e);
                 }
             };
+            let staged = ingest_stream(&state, body, &mut room).await?;
             let size = staged.size;
             let file_hash = staged.file_hash.to_hex();
             let p = path.clone();
             with_upload(&state, &id, sess.user_id, move |u| u.stage(p, staged))?;
+            room.keep(size);
             // The hash lets a sync client notice that a file changed while it was being sent.
             Ok(Json(
                 json!({ "path": path, "size": size, "file_hash": file_hash }),

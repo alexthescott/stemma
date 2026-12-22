@@ -84,11 +84,6 @@ fn machine_routes(state: &AppState) -> Router<AppState> {
         .route("/api/nodes/{peer}/jobs", post(nodes::start_job))
         .route("/api/reach", get(reach::get).post(reach::set))
         .route("/api/storage", get(storage::get))
-        .route("/api/storage/copies", get(storage::copies))
-        .route(
-            "/api/storage/copies/{uid}/remove",
-            post(storage::remove_copy),
-        )
         .route("/api/storage/limit", post(storage::set_limit))
         .route("/api/storage/previews", get(storage::previews))
         .route("/api/storage/previews/clear", post(storage::clear_previews))

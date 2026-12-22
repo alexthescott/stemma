@@ -18,7 +18,9 @@ function changeHeaders() {
 }
 // A wrong passkey or password answers 401 as well; that is a failed sign-in, not an expired session.
 const isSignInAttempt = (url) => url.endsWith('/api/login') || url.includes('/api/webauthn/login/');
-// An answer that takes longer than this is treated as the node being gone, not waited for forever.
+// A read or a sign-in that takes longer than this is treated as the node being gone. Any other
+// change is waited for: saving or converting big files takes minutes, and giving up would show a
+// failure for something the node goes on to do.
 const TIMEOUT_MS = 20000;
 // Reads can be asked again without harm; a change is never sent twice on its own.
 const READ_RETRIES = 2;
@@ -26,7 +28,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** `fetch` that gives up after a while and turns "could not reach it" into an ApiError with status 0. */
 async function fetchOnce(url, opts) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+    const timer = opts.method === 'GET' || isSignInAttempt(url) ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : undefined;
     try {
         return await fetch(url, { ...opts, signal: ctl.signal });
     }

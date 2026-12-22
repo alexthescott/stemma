@@ -125,6 +125,8 @@ pub struct Upload {
     skipped: usize,
     stripped_root: Option<String>,
     parts: HashMap<String, Arc<PartFile>>,
+    /// What finishing each complete part answered, for a client whose reply was lost.
+    done_parts: HashMap<String, Value>,
     /// Slots for clones from a sync client on this computer (`drop.rs`).
     drops: HashMap<String, Arc<drop::DropSlot>>,
     created: Instant,
@@ -133,10 +135,17 @@ pub struct Upload {
 impl Upload {
     /// Keeps a received file, unless that would pass the per-upload file limit.
     fn stage(&mut self, path: String, staged: Staged) -> ApiResult<()> {
-        if self.files.len() >= MAX_FILES_PER_UPLOAD && !self.files.contains_key(&path) {
+        self.room_for(std::iter::once(&path))?;
+        self.files.insert(path, staged);
+        Ok(())
+    }
+
+    /// Refuses `paths` when keeping them would pass the per-upload file limit.
+    fn room_for<'a>(&self, paths: impl Iterator<Item = &'a String>) -> ApiResult<()> {
+        let new = paths.filter(|p| !self.files.contains_key(*p)).count();
+        if new > 0 && self.files.len() + new > MAX_FILES_PER_UPLOAD {
             return Err(ApiError::bad_request("too many files in one upload"));
         }
-        self.files.insert(path, staged);
         Ok(())
     }
 }
@@ -324,6 +333,7 @@ pub async fn create(
             stripped_root: None,
             dirs: Vec::new(),
             parts: HashMap::new(),
+            done_parts: HashMap::new(),
             drops: HashMap::new(),
             created: Instant::now(),
         },
@@ -359,8 +369,14 @@ pub async fn abort(
     ok_reply()
 }
 
-/// Temp files from uploads that were in flight when the server last stopped. Sessions
-/// live in memory only, so nothing can still refer to them.
+/// Names only the server writes in `tmp/`. What they belong to lives in memory, so nothing can
+/// refer to them once it has stopped.
+const SERVER_TEMP: [&str; 7] = ["up-", "upload-", "pv-", "drop-", "out-", "cv-", "job-"];
+
+/// A half-written object, clone or backup may belong to a command that is still running.
+const ABANDONED_AFTER: Duration = Duration::from_secs(24 * 3600);
+
+/// Clears out what earlier runs left in `tmp/`. Only while no server is running on the store.
 pub fn clean_stale_temp_files(tmp: &FsPath) {
     let Ok(entries) = std::fs::read_dir(tmp) else {
         return;
@@ -368,13 +384,31 @@ pub fn clean_stale_temp_files(tmp: &FsPath) {
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("up-")
-            || name.starts_with("upload-")
-            || name.starts_with("pv-")
-            || name.starts_with("drop-")
-            || name.starts_with("out-")
-        {
-            let _ = std::fs::remove_file(e.path());
+        let old = || {
+            let modified = e.metadata().and_then(|m| m.modified()).ok();
+            modified
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > ABANDONED_AFTER)
+        };
+        if SERVER_TEMP.iter().any(|p| name.starts_with(p)) || (half_written(&name) && old()) {
+            if let Err(err) = std::fs::remove_file(e.path()) {
+                log_warn!("store", "could not remove the leftover {name}: {err}");
+            }
         }
     }
+}
+
+/// `<pid>-<n>.tmp` and `.clone` (the blob store), `backup-<pid>-<name>.part`.
+fn half_written(name: &str) -> bool {
+    if name.starts_with("backup-") {
+        return name.ends_with(".part");
+    }
+    let stem = name
+        .strip_suffix(".tmp")
+        .or_else(|| name.strip_suffix(".clone"));
+    stem.and_then(|s| s.split_once('-'))
+        .is_some_and(|(pid, n)| {
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            digits(pid) && digits(n)
+        })
 }

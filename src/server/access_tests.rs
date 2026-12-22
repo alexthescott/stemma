@@ -1361,7 +1361,6 @@ async fn every_change_to_this_computer_is_refused_to_a_member() {
         (Method::POST, "/api/nodes/other/signin"),
         (Method::POST, "/api/nodes/other/jobs"),
         (Method::POST, "/api/reach"),
-        (Method::POST, "/api/storage/copies/some-uid/remove"),
         (Method::POST, "/api/storage/limit"),
         (Method::POST, "/api/storage/previews/clear"),
         (Method::POST, "/api/storage/previews/settings"),

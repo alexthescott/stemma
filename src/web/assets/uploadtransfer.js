@@ -6,6 +6,7 @@ const PIECE_SIZE = 8 * 1024 * 1024;
 const PIECE_THRESHOLD = 32 * 1024 * 1024;
 const MAX_RETRIES = 6;
 const MAX_BACKOFF_MS = 15000;
+const STILL_STORING_MS = 2000;
 /** A dropped connection (not an ApiError, or status 0) or a 5xx. `throttled` adds 408 and 429,
   *  which only make sense for requests that carry data. */
 export function isRetryable(err, { throttled = false } = {}) {
@@ -97,10 +98,11 @@ async function uploadInPieces(id, item, report, io, zip = false) {
         }
     }
     if (!io.isAborted())
-        await finishPart(id, part, io);
+        await finishPart(id, part, size, io);
 }
-/** Safe to repeat: if only an earlier reply was lost, the part is gone (404), which means done. */
-async function finishPart(id, part, io) {
+/** Safe to repeat: the server gives the same answer again. A 409 whose `offset` is the whole file
+  *  means an earlier request is still storing it, for as long as that takes. */
+export async function finishPart(id, part, size, io, wait = sleep) {
     let failures = 0;
     for (;;) {
         try {
@@ -108,9 +110,11 @@ async function finishPart(id, part, io) {
             return;
         }
         catch (err) {
-            if (err instanceof ApiError && err.status === 404 && failures > 0)
-                return;
-            await waitToRetry(err, ++failures, io, {});
+            if (err instanceof ApiError && err.status === 409 && err.body?.offset === size && !io.isAborted()) {
+                await wait(STILL_STORING_MS);
+                continue;
+            }
+            await waitToRetry(err, ++failures, io, {}, wait);
         }
     }
 }

@@ -106,6 +106,17 @@ impl AppState {
         m.added = m.added.saturating_sub(unused);
     }
 
+    /// [`Self::reserve_room`] as a guard: whatever ends the transfer early (an error, a dropped
+    /// connection) hands the room back.
+    pub(super) async fn hold_room(&self, incoming: u64) -> ApiResult<Room> {
+        let mut room = Room {
+            state: self.clone(),
+            held: 0,
+        };
+        room.add(incoming).await?;
+        Ok(room)
+    }
+
     pub(super) async fn storage_report(&self, refresh: bool) -> ApiResult<Arc<StorageReport>> {
         if !refresh {
             if let Some((at, r)) = &self.0.storage.lock().report {
@@ -126,6 +137,50 @@ impl AppState {
         m.used = Some((Instant::now(), report.bytes));
         m.added = 0;
         Ok(report)
+    }
+}
+
+/// How far ahead of a body of unknown length the room is reserved.
+const ROOM_STEP: u64 = 64 << 20;
+
+/// Room under the storage limit, held for a transfer. Dropping it hands the room back;
+/// [`Room::keep`] is for when the bytes are in the store.
+pub(super) struct Room {
+    state: AppState,
+    held: u64,
+}
+
+impl Room {
+    pub(super) async fn add(&mut self, more: u64) -> ApiResult<()> {
+        self.state.reserve_room(more).await?;
+        self.held += more;
+        Ok(())
+    }
+
+    /// Covers `total` bytes received so far, for a body that did not announce its size.
+    pub(super) async fn grow_to(&mut self, total: u64) -> ApiResult<()> {
+        if total <= self.held {
+            return Ok(());
+        }
+        let short = total - self.held;
+        if self.add(short.max(ROOM_STEP)).await.is_ok() {
+            return Ok(());
+        }
+        self.add(short).await
+    }
+
+    /// The bytes are stored: exactly `used` of them stay counted.
+    pub(super) fn keep(mut self, used: u64) {
+        self.state.release_room(self.held.saturating_sub(used));
+        self.held = 0;
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        if self.held > 0 {
+            self.state.release_room(self.held);
+        }
     }
 }
 
@@ -317,73 +372,4 @@ pub async fn set_limit(
         m.limit_read = Some(Instant::now());
     }
     Ok(Json(json!({ "limit_bytes": limit })))
-}
-
-/// With what is only held here (versions on local lines that no copy line has). Admin only.
-pub async fn copies(
-    State(state): State<AppState>,
-    Extension(sess): Extension<Session>,
-) -> ApiResult<Json<Value>> {
-    super::accounts::require_admin(&sess)?;
-    let rows = state
-        .with_read(|r| {
-            let mut out = Vec::new();
-            for (id, name, uid, from) in r.copies()? {
-                let only_here: usize = r
-                    .line_standings(id)?
-                    .iter()
-                    .filter(|l| !l.mirror)
-                    .map(|l| l.only_here)
-                    .sum();
-                out.push(json!({
-                    "name": name, "uid": uid, "from": from, "only_here_versions": only_here,
-                }));
-            }
-            Ok(out)
-        })
-        .await?;
-    Ok(Json(json!({ "copies": rows })))
-}
-
-#[derive(Deserialize)]
-pub struct RemoveCopyBody {
-    confirm: String,
-}
-
-/// Copies only (a project made here is its admins' to delete), with or without access to it.
-/// The source is never touched, and the name must be typed.
-pub async fn remove_copy(
-    State(state): State<AppState>,
-    Extension(sess): Extension<Session>,
-    axum::extract::Path(uid): axum::extract::Path<String>,
-    Json(body): Json<RemoveCopyBody>,
-) -> ApiResult<Json<Value>> {
-    let protect = state.0.uploads.staged_chunks();
-    let admin = sess.name.clone();
-    let (plan, freed) = state
-        .with_repo(move |r| {
-            let Some((pid, name, _, _)) = r.copies()?.into_iter().find(|c| c.2 == uid) else {
-                return Err(crate::repo::RepoError::NotFound(
-                    "a copy from another node with that id".into(),
-                ));
-            };
-            if body.confirm != name {
-                return Err(crate::repo::RepoError::Invalid(
-                    "type the project's name to confirm deleting this copy".into(),
-                ));
-            }
-            log_info!(
-                "storage",
-                "admin {admin} removed the copy {name:?} from this node"
-            );
-            r.delete_project_and_reclaim(pid, &protect, Duration::from_secs(3600))
-        })
-        .await?;
-    state.forget_chunk_sizes();
-    Ok(Json(json!({
-        "deleted": plan.project,
-        "snapshots_removed": plan.snapshots_removed,
-        "objects_removed": freed.objects_removed,
-        "bytes_freed": freed.bytes_freed,
-    })))
 }

@@ -233,13 +233,21 @@ fn write_error(e: io::Error) -> ApiError {
     }
 }
 
+/// Safe to repeat: once a part is staged the same answer comes back, and while an earlier request
+/// is still at it the answer is a 409 whose `offset` is the whole size.
 pub async fn part_finish(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
     Path((id, part)): Path<(String, String)>,
 ) -> ApiResult<Response> {
+    let done = with_upload(&state, &id, sess.user_id, |u| {
+        Ok(u.done_parts.get(&part).cloned())
+    })?;
+    if let Some(answer) = done {
+        return Ok(Json(answer).into_response());
+    }
     let p = find_part(&state, &id, sess.user_id, &part)?;
-    let Some(_guard) = PartGuard::acquire(&p) else {
+    let Some(guard) = PartGuard::acquire(&p) else {
         return Ok(out_of_step(
             p.len.load(Ordering::Acquire),
             "another request is still writing this file",
@@ -249,60 +257,73 @@ pub async fn part_finish(
     if have != p.declared {
         return Ok(out_of_step(have, "the file is not complete yet"));
     }
-    if p.zip {
-        let rules = with_upload(&state, &id, sess.user_id, move |u| {
-            u.parts.remove(&part);
-            Ok(u.rules.clone())
-        })?;
-        // `p` keeps the temp file until the unpacking is done with it.
-        let unpacked = super::zipfile::unpack_into(
-            &state,
-            &id,
-            sess.user_id,
-            rules,
-            p.file.clone(),
-            p.declared,
-        )
-        .await?;
-        return Ok(unpacked.into_response());
-    }
+    // On its own task: hashing a big file outlasts a dropped connection, and must not be lost to one.
+    let answer = tokio::spawn(finish_owned(state, id, sess.user_id, part, guard))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(answer).into_response())
+}
+
+/// The part stays listed, and busy, until its files are staged.
+async fn finish_owned(
+    state: AppState,
+    id: String,
+    user: i64,
+    part: String,
+    guard: PartGuard,
+) -> ApiResult<Value> {
+    let p = guard.0.clone();
+    let finished = if p.zip {
+        let rules = with_upload(&state, &id, user, |u| Ok(u.rules.clone()))?;
+        super::zipfile::unpack_into(&state, &id, user, rules, p.file.clone()).await
+    } else {
+        stage_part(&state, &id, user, &p).await
+    };
+    // A zip that won't unpack and bytes that are not the announced file can't be carried on from.
+    let spent = p.zip
+        || finished
+            .as_ref()
+            .is_err_and(|e| e.status == StatusCode::CONFLICT);
+    with_upload(&state, &id, user, |u| {
+        if let Ok(answer) = &finished {
+            u.done_parts.insert(part.clone(), answer.clone());
+        }
+        if finished.is_ok() || spent {
+            u.parts.remove(&part); // the temp file goes with the last reference
+        }
+        Ok(())
+    })?;
+    finished
+}
+
+async fn stage_part(state: &AppState, id: &str, user: i64, p: &Arc<PartFile>) -> ApiResult<Value> {
     let st = state.clone();
-    let part_file = p.clone();
+    let file = p.file.clone();
     let rec = blocking(move || {
-        let f = File::open(&part_file.file).map_err(ApiError::internal)?;
+        let f = File::open(&file).map_err(ApiError::internal)?;
         ingest_reader(st.blobs(), BufReader::new(f)).map_err(ApiError::from)
     })
-    .await?
-    .map_err(|e: ApiError| e)?;
+    .await??;
     // The declared hash is what lets a cut-off attempt carry on with this part, so bytes that
     // are not that file are never staged, and the part goes so nothing resumes it again.
     if let Some(want) = &p.file_hash {
         if !want.eq_ignore_ascii_case(&rec.file_hash.to_hex()) {
-            with_upload(&state, &id, sess.user_id, move |u| {
-                u.parts.remove(&part);
-                Ok(())
-            })?;
             return Err(ApiError::conflict(format!(
                 "{} arrived different from the file that was announced; send it again",
                 p.path
             )));
         }
     }
+    let answer = json!({ "path": p.path, "size": rec.size, "file_hash": rec.file_hash.to_hex() });
     let staged = Staged {
         size: rec.size,
         file_hash: rec.file_hash,
         chunks: rec.chunks,
     };
-    let (path, size, file_hash) = (p.path.clone(), staged.size, staged.file_hash.to_hex());
-    let done = p.clone();
-    with_upload(&state, &id, sess.user_id, move |u| {
-        u.stage(path, staged)?;
-        // Its bytes are in the store now, so the room it took stays taken.
-        done.staged.store(true, Ordering::Release);
-        u.parts.remove(&part); // the temp file goes with the last reference
-        Ok(())
-    })?;
-    Ok(Json(json!({ "path": p.path, "size": size, "file_hash": file_hash })).into_response())
+    with_upload(state, id, user, |u| u.stage(p.path.clone(), staged))?;
+    // Its bytes are in the store now, so the room it took stays taken.
+    p.staged.store(true, Ordering::Release);
+    Ok(answer)
 }
 
 pub async fn part_abort(

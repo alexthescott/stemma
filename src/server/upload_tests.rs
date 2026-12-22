@@ -1033,9 +1033,19 @@ async fn stale_temp_files_are_swept_at_startup() {
         "up-abc.part",
         "upload-xyz.zip",
         "pv-123-0.png",
+        "drop-1",
+        "out-1",
+        "cv-abc-out.mp3",
+        "job-7.progress",
         "keep-me.txt",
+        "12-3.tmp",
     ] {
         std::fs::write(tmp.join(name), b"x").unwrap();
+    }
+    let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    for name in ["12-4.tmp", "12-5.clone", "backup-12-ab.part", "mine-2.tmp"] {
+        let f = std::fs::File::create(tmp.join(name)).unwrap();
+        f.set_modified(two_days_ago).unwrap();
     }
     let _again = super::AppState::new(&e.dd, super::ServeOptions::default()).unwrap();
     let mut left: Vec<String> = std::fs::read_dir(&tmp)
@@ -1043,7 +1053,8 @@ async fn stale_temp_files_are_swept_at_startup() {
         .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     left.sort();
-    assert_eq!(left, ["keep-me.txt"]);
+    // A fresh object file may be another command's, still being written.
+    assert_eq!(left, ["12-3.tmp", "keep-me.txt", "mine-2.tmp"]);
 }
 
 #[tokio::test]
@@ -1769,4 +1780,87 @@ async fn a_purge_keeps_what_an_upload_staged_while_it_waited_for_the_database() 
     busy.await.unwrap();
     assert_eq!(purge.await.unwrap().status, StatusCode::OK);
     assert!(Repo::open(&e.dd).unwrap().blobs().has(&chunk).unwrap());
+}
+
+/// Free room under a limit, as the upload code counts it: the largest file still accepted.
+async fn set_limit(c: &Ctx, bytes: u64) {
+    let (tok, csrf) = c.e.admin().await;
+    let r = post(
+        &c.e.app,
+        "/api/storage/limit",
+        &tok,
+        &csrf,
+        json!({ "limit_bytes": bytes }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_body_that_does_not_say_its_size_still_meets_the_storage_limit() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    set_limit(&c, 100_000).await;
+    // These requests carry no Content-Length.
+    let r = c.put(&id, "big.wav", pseudo_random(200_000, 1)).await;
+    assert_eq!(r.status, StatusCode::INSUFFICIENT_STORAGE);
+    let r = c.zip(&id, pseudo_random(200_000, 2)).await;
+    assert_eq!(r.status, StatusCode::INSUFFICIENT_STORAGE);
+    // The refused ones gave their room back.
+    let r = c.put(&id, "ok.wav", pseudo_random(60_000, 3)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = c.put(&id, "more.wav", pseudo_random(60_000, 4)).await;
+    assert_eq!(r.status, StatusCode::INSUFFICIENT_STORAGE);
+}
+
+#[tokio::test]
+async fn a_zip_sent_in_pieces_gives_its_own_room_back_once() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    set_limit(&c, 200_000).await;
+    let zip = make_zip(&[("a.wav", &pseudo_random(60_000, 5))]);
+    let r = post(
+        &c.e.app,
+        &format!("/api/uploads/{id}/parts"),
+        &c.tok,
+        &c.csrf,
+        json!({"path": "x.zip", "size": zip.len(), "zip": true}),
+    )
+    .await;
+    let part = r.json()["part"].as_str().unwrap().to_owned();
+    c.part_patch(&id, &part, 0, &zip).await;
+    let first = c.part_finish(&id, &part).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.json());
+    assert_eq!(first.json()["files"], 1);
+    assert_eq!(c.part_finish(&id, &part).await.json(), first.json());
+    // 60 kB are staged. Handing the archive's room back twice would let 160 kB more in.
+    let r = c.put(&id, "b.wav", pseudo_random(160_000, 6)).await;
+    assert_eq!(r.status, StatusCode::INSUFFICIENT_STORAGE);
+}
+
+#[tokio::test]
+async fn finishing_a_part_twice_gives_the_same_answer() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let data = pseudo_random(5_000, 7);
+    let part = new_part(&c, &id, "a.wav", data.len()).await;
+    c.part_patch(&id, &part, 0, &data).await;
+    let first = c.part_finish(&id, &part).await;
+    assert_eq!(first.status, StatusCode::OK);
+    let again = c.part_finish(&id, &part).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.json());
+    assert_eq!(again.json(), first.json());
+    assert_eq!(c.part_files(), 0);
+    // A part that never existed is not taken for one that is done.
+    let r = c.part_finish(&id, "nope").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
 }

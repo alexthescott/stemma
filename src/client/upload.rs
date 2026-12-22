@@ -17,6 +17,8 @@ const PIECE_SIZE: u64 = 8 * 1024 * 1024;
 // No request may carry more than a proxy lets through: Cloudflare refuses bodies over 100 MB.
 const _: () = assert!(PIECE_THRESHOLD <= 64 * 1024 * 1024 && PIECE_SIZE <= 64 * 1024 * 1024);
 const MAX_RETRIES: u32 = 6;
+/// Between asks while the server is still storing a file whose first reply was lost.
+const STILL_STORING: Duration = Duration::from_secs(2);
 const UPLOAD_THREADS: usize = 3;
 
 fn backoff(attempt: u32) -> Duration {
@@ -269,12 +271,12 @@ fn upload_in_pieces(http: &Http, sid: &str, f: &Hashed) -> ClientResult<Sent> {
             }
         }
     }
-    finish_part(http, sid, &part, &f.rel)
+    finish_part(http, sid, &part, &f.rel, f.size)
 }
 
-/// Safe to repeat: if an earlier attempt succeeded and only its reply was lost, the part is gone
-/// (404), which means it is done.
-fn finish_part(http: &Http, sid: &str, part: &str, rel: &str) -> ClientResult<Sent> {
+/// Safe to repeat: the server gives the same answer again. A 409 whose `offset` is the whole file
+/// means an earlier request is still storing it, for as long as that takes.
+fn finish_part(http: &Http, sid: &str, part: &str, rel: &str, size: u64) -> ClientResult<Sent> {
     let mut failures = 0;
     loop {
         match http.post_json(
@@ -284,7 +286,10 @@ fn finish_part(http: &Http, sid: &str, part: &str, rel: &str) -> ClientResult<Se
             Ok(r) if r.ok() => {
                 return Ok(Sent::Hash(r.body["file_hash"].as_str().map(str::to_owned)))
             }
-            Ok(r) if r.status == 404 && failures > 0 => return Ok(Sent::Hash(None)),
+            Ok(r) if r.status == 409 && r.body["offset"].as_u64() == Some(size) => {
+                std::thread::sleep(STILL_STORING);
+                continue;
+            }
             Ok(r) if !retryable(r.status) => return Err(r.error().about(rel)),
             _ => {}
         }

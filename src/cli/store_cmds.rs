@@ -986,6 +986,7 @@ fn gc_command(root: &Path, delete: bool, grace_secs: u64) -> CliResult {
         println!("dry run: nothing deleted (pass --delete to remove the unreachable objects)");
     } else {
         println!("deleted {} objects", gc_execute(&repo, &plan)?);
+        crate::server::clean_stale_temp_files(&dd.tmp_dir());
     }
     Ok(())
 }

@@ -42,6 +42,7 @@ mod state;
 pub use routes::*;
 pub(crate) use signin::*;
 pub use state::*;
+pub use upload::clean_stale_temp_files;
 
 /// How long a client has to send a request's headers. Bodies (uploads) and responses (downloads)
 /// are not limited by it; those have their own slots (`AppState::try_stream_slot`).

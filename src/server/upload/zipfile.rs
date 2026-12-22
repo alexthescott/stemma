@@ -15,8 +15,6 @@ use serde_json::{json, Value};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path as FsPath;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 
 struct Unpacked {
     files: Vec<(String, Staged)>,
@@ -207,57 +205,52 @@ pub async fn zip(
     let rules = with_upload(&state, &id, sess.user_id, |u| Ok(u.rules.clone()))?;
     // The zip is unpacked into the store, so its size is a floor for what it will add.
     let compressed = announced_len(req.headers());
-    if let Err(e) = state.reserve_room(compressed).await {
-        drain(req.into_body()).await;
-        return Err(e);
-    }
+    let mut room = match state.hold_room(compressed).await {
+        Ok(room) => room,
+        Err(e) => {
+            drain(req.into_body()).await;
+            return Err(e);
+        }
+    };
     let tmp = state.0.tmp_dir.join(format!(
         "upload-{}.zip",
         &super::super::session::generate_token()[..16]
     ));
-    spool_to_file(&state, req.into_body(), tmp.clone()).await?;
-    unpack_into(&state, &id, sess.user_id, rules, tmp, compressed).await
+    spool_to_file(&state, req.into_body(), tmp.clone(), &mut room).await?;
+    unpack_into(&state, &id, sess.user_id, rules, tmp)
+        .await
+        .map(Json)
 }
 
 /// Unpacks a zip that is complete on disk (`tmp`, removed afterwards) into the upload. The zip's
-/// own size (`compressed`) was reserved when it arrived and is handed back here; each unpacked
-/// file reserves its own room as it goes.
+/// own size was reserved when it arrived and is the caller's to hand back; each unpacked file
+/// reserves its own room as it goes.
 pub(super) async fn unpack_into(
     state: &AppState,
     id: &str,
     user_id: i64,
     rules: crate::ingest::IgnoreRules,
     tmp: std::path::PathBuf,
-    compressed: u64,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Value> {
     let st = state.clone();
     let unpack_path = tmp.clone();
     let runtime = tokio::runtime::Handle::current();
-    let reserved = Arc::new(AtomicU64::new(0));
-    let counted = reserved.clone();
-    let result = blocking(move || {
-        let reserve = |n: u64| {
-            runtime.block_on(st.reserve_room(n))?;
-            counted.fetch_add(n, Ordering::Relaxed);
-            Ok(())
-        };
+    let room = state.hold_room(0).await?;
+    let (result, room) = blocking(move || {
+        let room = std::cell::RefCell::new(room);
+        let reserve = |n: u64| runtime.block_on(room.borrow_mut().add(n));
         let r = unpack_zip(st.blobs(), &unpack_path, &rules, &reserve);
         let _ = std::fs::remove_file(&unpack_path);
-        r
+        (r, room.into_inner())
     })
     .await?;
-    // The archive file is gone now; what it unpacked to is what counts.
-    state.release_room(compressed);
-    let unpacked = result.map_err(|e| {
-        state.release_room(reserved.load(Ordering::Relaxed));
-        ApiError::from(e)
-    })?;
+    let unpacked = result?;
 
     let (added, root) = (unpacked.files.len(), unpacked.stripped_root.clone());
+    let bytes = unpacked.files.iter().map(|(_, f)| f.size).sum();
     with_upload(state, id, user_id, move |u| {
-        for (path, staged) in unpacked.files {
-            u.files.insert(path, staged);
-        }
+        u.room_for(unpacked.files.iter().map(|(p, _)| p))?;
+        u.files.extend(unpacked.files);
         u.problems.extend(unpacked.problems);
         u.warnings.extend(unpacked.warnings);
         u.skipped += unpacked.skipped;
@@ -266,5 +259,6 @@ pub(super) async fn unpack_into(
         }
         Ok(())
     })?;
-    Ok(Json(json!({ "files": added, "stripped_root": root })))
+    room.keep(bytes);
+    Ok(json!({ "files": added, "stripped_root": root }))
 }
