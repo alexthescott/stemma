@@ -605,6 +605,7 @@ fn the_web_ui_data_and_sync_now_work_between_two_serving_nodes() {
         let (_, body) = raw(port, "GET", "/api/projects/album/peer-sync", Some(&token));
         if body.contains("\"running\":false") && body.contains("\"finished_at\":1") {
             assert!(body.contains("\"error\":null"), "{body}");
+            assert!(body.contains("\"note\":null"), "{body}");
             break;
         }
         assert!(

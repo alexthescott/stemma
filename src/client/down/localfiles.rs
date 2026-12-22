@@ -263,16 +263,18 @@ mod tests {
     #[test]
     fn case_renames_pair_each_old_name_once() {
         let d = tempfile::tempdir().unwrap();
-        // Only a drive that ignores case ever pairs; on one that doesn't, nothing does.
         fs::write(d.path().join("Kick.wav"), b"k").unwrap();
+        let ignores_case = d.path().join("KICK.WAV").exists();
         let pairs = pair_case_renames(
             d.path(),
             ["kick.wav", "KICK.wav", "snare.wav"],
             ["Kick.wav"],
         );
-        assert!(pairs.len() <= 1, "{pairs:?}");
-        if let Some((new, old)) = pairs.first() {
-            assert_eq!((*new, *old), ("kick.wav", "Kick.wav"));
-        }
+        let expected: &[(&str, &str)] = if ignores_case {
+            &[("kick.wav", "Kick.wav")]
+        } else {
+            &[]
+        };
+        assert_eq!(pairs, expected);
     }
 }

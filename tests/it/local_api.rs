@@ -1582,6 +1582,46 @@ fn safe_moves_are_planned_together_and_run_only_as_planned() {
     assert_eq!(fs::read(laptop.join("bass.wav")).unwrap(), b"bass");
 }
 
+/// One folder that can't be looked at is listed with why; the others still get their plan.
+#[test]
+fn a_busy_folder_does_not_stop_the_plan_for_the_rest() {
+    let w = world();
+    let ui = &w.ui;
+    w.connect();
+    w.follow("scotty", &w.tmp.path().join("one"));
+    let locks = || -> Vec<PathBuf> {
+        fs::read_dir(&w.client_dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                let name = p.file_name().unwrap().to_string_lossy();
+                name.starts_with("link-") && name.ends_with(".lock")
+            })
+            .collect()
+    };
+    let first = locks();
+    assert_eq!(first.len(), 1, "{first:?}");
+    w.follow("scotty", &w.tmp.path().join("two"));
+    w.node_save(
+        &[
+            ("song.als", b"v1"),
+            ("notes.md", b"# notes\n"),
+            ("kick.wav", b"kick-v1"),
+            ("bass.wav", b"bass"),
+        ],
+        "adds bass",
+    );
+
+    let held = fs::File::open(&first[0]).unwrap();
+    held.lock().unwrap();
+    let plan = ui.post("/api/local/batch/plan", json!({})).json();
+    let ends = |v: &serde_json::Value, name: &str| v["dir"].as_str().unwrap().ends_with(name);
+    assert_eq!(plan["moves"].as_array().unwrap().len(), 1, "{plan}");
+    assert!(ends(&plan["moves"][0], "two"), "{plan}");
+    assert_eq!(plan["skipped"].as_array().unwrap().len(), 1, "{plan}");
+    assert!(ends(&plan["skipped"][0], "one"), "{plan}");
+}
+
 /// The node reorganised the project. For a folder that only fell behind, that is a safe move:
 /// the moved files are copied from where they are, so the batch brings it in without a review,
 /// and the plan names each move instead of listing the old names under "will be deleted".

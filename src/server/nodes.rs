@@ -864,7 +864,24 @@ mod job_failure_reason_tests {
 
 #[cfg(test)]
 mod job_args_tests {
-    use super::{job_args, last_json_line, skipped_notes};
+    use super::{fetch_from, finish_job, job_args, last_json_line, register_job, skipped_notes};
+
+    /// "Sync now" goes through the same list as the nodes page, so the two never pull at once.
+    #[tokio::test]
+    async fn sync_now_is_refused_while_another_transfer_with_that_node_runs() {
+        let e = crate::server::tests::env();
+        let id = register_job(&e.state, "alice", "pull").unwrap();
+        let state = e.state.clone();
+        let refused = tokio::task::spawn_blocking(move || fetch_from(&state, "alice"))
+            .await
+            .unwrap();
+        assert_eq!(
+            refused.unwrap_err(),
+            "another transfer with alice is still running"
+        );
+        finish_job(&e.state, &id, None, None);
+        assert!(register_job(&e.state, "alice", "fetch").is_ok());
+    }
 
     #[test]
     fn a_pull_that_left_something_out_says_what() {

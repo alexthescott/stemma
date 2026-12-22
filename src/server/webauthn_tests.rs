@@ -195,6 +195,29 @@ async fn registering_a_passkey_needs_the_password_again() {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
 
+/// Guesses sent at once must each count before any is checked, or they all slip under the limit.
+#[tokio::test]
+async fn password_guesses_sent_together_are_limited() {
+    let e = env();
+    let (cookie, csrf) = login(&e.app).await;
+    let mut guesses = tokio::task::JoinSet::new();
+    for n in 0..12 {
+        let (app, cookie, csrf) = (e.app.clone(), cookie.clone(), csrf.clone());
+        guesses.spawn(async move {
+            let body = json!({ "password": format!("guess {n}") });
+            post(&app, "/api/webauthn/register/start", &cookie, &csrf, body)
+                .await
+                .status
+        });
+    }
+    let replies = guesses.join_all().await;
+    let checked = replies
+        .iter()
+        .filter(|s| **s == StatusCode::FORBIDDEN)
+        .count();
+    assert_eq!(checked, 5, "the rest are refused unread");
+}
+
 #[tokio::test]
 async fn an_admin_with_a_passkey_can_no_longer_sign_in_with_a_password() {
     use super::tests::USER;
