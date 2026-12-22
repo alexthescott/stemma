@@ -108,13 +108,22 @@ fn not_following(
         .collect())
 }
 
+/// Empty when it can't be read, with a line in the log: the page must not say "nothing here" for
+/// a file it could not open without a trace.
+pub(crate) fn or_say<T: Default>(read: super::error::ClientResult<T>) -> T {
+    read.unwrap_or_else(|e| {
+        log_warn_once!("nodes", "this computer's sync settings can't be read: {e}");
+        T::default()
+    })
+}
+
 /// Slow with many folders to hash or a far node: callers keep the result and refresh on request.
 pub fn build(cfg: &Path, now: u64) -> Value {
-    let all = links::load(cfg).unwrap_or_default();
+    let all = or_say(links::load(cfg));
     let folders: Vec<Value> = all.links.iter().map(|l| folder_json(l, cfg)).collect();
 
     super::nodes::tidy(cfg);
-    let signed_in = creds::load(cfg).unwrap_or_default();
+    let signed_in = or_say(creds::load(cfg));
     let mut remotes = Vec::new();
     let mut shared = Vec::new();
     for (server, entry) in &signed_in.servers {

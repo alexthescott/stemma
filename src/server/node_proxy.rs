@@ -39,7 +39,7 @@ struct OrderFile {
 
 /// Servers not listed follow in sign-in order; addresses no longer signed in to are left out.
 pub fn load_order(cfg: &Path) -> Vec<String> {
-    let signed_in = creds::load(cfg).unwrap_or_default();
+    let signed_in = crate::client::overview::or_say(creds::load(cfg));
     std::fs::read_to_string(cfg.join(ORDER_FILE))
         .ok()
         .and_then(|s| toml::from_str::<OrderFile>(&s).ok())
@@ -59,7 +59,7 @@ pub fn save_order(cfg: &Path, order: &[String]) -> std::io::Result<()> {
 }
 
 pub fn candidates(cfg: &Path) -> Vec<(String, Entry)> {
-    let signed_in = creds::load(cfg).unwrap_or_default();
+    let signed_in = crate::client::overview::or_say(creds::load(cfg));
     let order = load_order(cfg);
     let mut out: Vec<(String, Entry)> = order
         .iter()

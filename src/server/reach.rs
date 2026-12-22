@@ -202,6 +202,15 @@ fn switch_reach(
     Ok(url)
 }
 
+fn forget_url(dd: &mut crate::repo::DataDir, url: &str) {
+    if let Err(e) = dd.remove_public_url(url) {
+        log_warn!(
+            "reach",
+            "{url} is still listed as an address of this node: {e}"
+        );
+    }
+}
+
 /// Removes what the `before` choice put in place and the new one doesn't keep: a tailnet address
 /// and `tailscale serve`, or a public address that changed.
 fn retire_old_reach(
@@ -212,7 +221,7 @@ fn retire_old_reach(
 ) {
     if before.mode == ReachMode::Tailnet && mode != ReachMode::Tailnet {
         if let Some(old) = tailscale::status().ok().and_then(|s| s.url()) {
-            let _ = dd.remove_public_url(&old);
+            forget_url(dd, &old);
         }
         if let Err(e) = tailscale::unserve() {
             log_warn!("reach", "could not stop tailscale serve: {e}");
@@ -220,7 +229,7 @@ fn retire_old_reach(
     }
     if let Some(old) = before.public_url.as_deref() {
         if before.mode == ReachMode::Public && public_url != Some(old) {
-            let _ = dd.remove_public_url(old);
+            forget_url(dd, old);
         }
     }
 }

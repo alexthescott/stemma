@@ -63,12 +63,7 @@ impl Repo {
         if uid.len() != 32 || !uid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return Err(RepoError::Invalid("project uid".into()));
         }
-        let id = self.create_project(name)?;
-        self.conn.execute(
-            "UPDATE projects SET uid = ?1 WHERE id = ?2",
-            params![uid, id],
-        )?;
-        Ok(id)
+        self.create_project_as(name, None, uid)
     }
 
     /// Refuses to let local work move a line that mirrors another node.

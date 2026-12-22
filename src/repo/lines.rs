@@ -220,20 +220,9 @@ impl Repo {
         let saved = format!("undo-{line}-{}", &head.to_hex()[..8]);
         let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
-        let taken = tx
-            .query_row(
-                "SELECT 1 FROM lines WHERE project_id = ?1 AND name = ?2",
-                params![project, saved],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if !taken {
-            tx.execute(
-                "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
-                 VALUES (?1, ?2, ?3, ?4, ?3)",
-                params![project, saved, head.to_hex(), now],
-            )?;
+        // The same undo twice: the line is there already and holds the same version.
+        if !super::line_exists(&tx, project, &saved)? {
+            super::insert_line(&tx, project, &saved, Some(&head), now)?;
         }
         let moved = tx.execute(
             "UPDATE lines SET head_snapshot_id = ?1 WHERE project_id = ?2 AND name = ?3 AND head_snapshot_id = ?4",
@@ -350,14 +339,7 @@ impl Repo {
                 "deleted line {name:?} (kept for 14 days, now expired)"
             )));
         }
-        let taken = tx
-            .query_row(
-                "SELECT 1 FROM lines WHERE project_id = ?1 AND name = ?2",
-                params![project, target],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
+        let taken = super::line_exists(&tx, project, target)?;
         if taken {
             return Err(RepoError::AlreadyExists(format!(
                 "line {target:?}; restore under another name"

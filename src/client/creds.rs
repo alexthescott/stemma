@@ -113,6 +113,22 @@ fn warn_if_shared(path: &Path) {
 #[cfg(not(unix))]
 fn warn_if_shared(_path: &Path) {}
 
+/// Held from `load` to `save` by whoever changes the sign-ins: the command line, the server and the
+/// tray each do, and the later save would undo the earlier. Released when dropped.
+pub fn lock(dir: &Path) -> ClientResult<std::fs::File> {
+    let path = dir.join("credentials.lock");
+    std::fs::create_dir_all(dir)
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)
+        })
+        .and_then(|f| f.lock().map(|()| f))
+        .map_err(|e| ClientError::local(format!("cannot lock {}", path.display()), e))
+}
+
 pub fn save(dir: &Path, creds: &Credentials) -> ClientResult<()> {
     if !uses_vault(dir) {
         let text = toml::to_string_pretty(creds).map_err(|e| ClientError::Local(e.to_string()))?;
@@ -311,6 +327,25 @@ mod tests {
             expires_at: 1_800_000_000,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn sign_ins_made_at_the_same_time_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|s| {
+            for n in 0..8 {
+                let cfg = dir.path();
+                s.spawn(move || {
+                    let _held = lock(cfg).unwrap();
+                    let mut all = load(cfg).unwrap();
+                    all.servers
+                        .insert(format!("https://{n}.example"), entry("alex", "stm"));
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    save(cfg, &all).unwrap();
+                });
+            }
+        });
+        assert_eq!(load(dir.path()).unwrap().servers.len(), 8);
     }
 
     #[test]

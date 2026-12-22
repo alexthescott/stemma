@@ -29,6 +29,10 @@ ingest (walk, NFC,        db (SQLite,         |  (ffmpeg, image)    |
 | `ingest` | Folder walk, NFC normalization, collision and Windows-name validation, ignore rules. Validates before reading any content. |
 | `preview` | Worker pool, thumbnails, waveform, AAC proxy, ffmpeg discovery. |
 | `server` | axum routes, sessions + CSRF, rate limiting, Range/zip streaming, embedded assets. |
+| `peer` | Node-to-node pairing, pull and push. |
+| `client` | Linked folders on a computer: sync, reconcile, status, sign-ins. |
+| `service`, `tray` | The background services and the status icon; thin views over the rest. |
+| `platform` | What differs between operating systems: paths, the clock, fsync of folders. |
 | `cli` | clap commands; thin. |
 
 ## Data model

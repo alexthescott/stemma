@@ -559,13 +559,22 @@ ALTER TABLE file_notes ADD COLUMN parent_id TEXT;
 #[derive(Debug)]
 pub enum DbError {
     Sqlite(rusqlite::Error),
-    TooNew { found: usize, supported: usize },
+    TooNew {
+        found: usize,
+        supported: usize,
+    },
+    /// The copy kept before an upgrade could not be written, so nothing was upgraded.
+    Copy(std::io::Error),
 }
 
 impl std::fmt::Display for DbError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Sqlite(e) => write!(f, "database error: {e}"),
+            Self::Copy(e) => write!(
+                f,
+                "could not keep a copy of meta.db before upgrading it, so nothing was changed: {e}"
+            ),
             Self::TooNew { found, supported } => write!(
                 f,
                 "meta.db is schema version {found} but this build supports up to {supported}; upgrade stemma"
@@ -587,7 +596,8 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
     let mut conn = Connection::open(path)?;
     owner_only(path);
     // WAL + NORMAL (owner-approved): a yanked drive loses at most the last few commits, never
-    // corrupts. Object files are fsynced separately.
+    // corrupts. Object files are fsynced separately. `checkpoint_fullfsync`: on a Mac a plain
+    // fsync may stay in the drive's cache, and a checkpoint reordered there can corrupt.
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -595,7 +605,8 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
          PRAGMA busy_timeout = 5000;
          PRAGMA cache_size = -32768;
          PRAGMA temp_store = MEMORY;
-         PRAGMA mmap_size = 134217728;",
+         PRAGMA mmap_size = 134217728;
+         PRAGMA checkpoint_fullfsync = 1;",
     )?;
     migrate(&mut conn)?;
     // A transaction that reads first and writes later would fail at once, without waiting, when
@@ -651,8 +662,20 @@ fn keep_copy_before_migrating(conn: &Connection, version: usize) -> Result<(), D
         .unwrap_or_default();
     let copy = path.with_file_name(format!("{name}.pre-v{version}"));
     if !copy.exists() {
-        conn.execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
-        owner_only(&copy);
+        // Under another name until it is whole: a copy cut short must not pass for one.
+        let part = path.with_file_name(format!("{name}.part-v{version}"));
+        match std::fs::remove_file(&part) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(DbError::Copy(e)),
+            _ => {}
+        }
+        conn.execute("VACUUM INTO ?1", [part.to_string_lossy()])?;
+        owner_only(&part);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&part)
+            .and_then(|f| f.sync_all())
+            .and_then(|()| std::fs::rename(&part, &copy))
+            .map_err(DbError::Copy)?;
     }
     let Some(dir) = path.parent() else {
         return Ok(());
@@ -731,6 +754,19 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v as usize, super::MIGRATIONS.len());
+    }
+
+    #[test]
+    fn a_copy_cut_short_is_made_again_not_taken_for_a_whole_one() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = super::open(&dir.path().join("meta.db")).unwrap();
+        let part = dir.path().join("meta.db.part-v5");
+        std::fs::write(&part, b"half").unwrap();
+        super::keep_copy_before_migrating(&conn, 5).unwrap();
+        assert!(!part.exists());
+        let copy = rusqlite::Connection::open(dir.path().join("meta.db.pre-v5")).unwrap();
+        copy.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get::<_, i64>(0))
+            .unwrap();
     }
 
     #[cfg(unix)]

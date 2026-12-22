@@ -2097,6 +2097,46 @@ fn purge_erases_paths_from_every_version_and_frees_only_their_files() {
     );
 }
 
+/// As if the power went before the objects were freed: a second purge would find nothing to do.
+#[test]
+fn a_purge_cut_short_has_already_erased_the_notes_and_left_its_record() {
+    let (_d, mut r) = repo();
+    r.create_user("alex", "x").unwrap();
+    let (user, _) = r.user_for_login("alex").unwrap().unwrap();
+    let (p, m2, _) = purge_fixture(&mut r);
+    let file = |m: &Manifest, path: &str| {
+        let e = m.entries().iter().find(|e| e.path == path).unwrap();
+        e.file_hash
+    };
+    let gone = file(&m2, "dir/b.wav");
+    r.add_note(p, &gone, user, "alex", "the vocal take")
+        .unwrap();
+    let plan = r.plan_purge(p, &["dir".into()], &no_protect()).unwrap();
+    r.write_rewritten_history(p, &plan).unwrap();
+
+    let left: i64 = r
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM file_notes WHERE text != ''",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+    let recorded: i64 = r
+        .conn
+        .query_row("SELECT COUNT(*) FROM history_purges", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(recorded, 1);
+}
+
+#[test]
+fn a_project_whose_owner_cannot_be_recorded_is_not_made_at_all() {
+    let (_d, mut r) = repo();
+    assert!(r.create_project_owned("orphan", 999).is_err());
+    assert_empty!(r.projects().unwrap());
+}
+
 #[test]
 fn purge_keeps_chunks_a_rewritten_but_unchanged_version_still_uses() {
     let (_d, mut r) = repo();

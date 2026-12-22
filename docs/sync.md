@@ -128,7 +128,7 @@ already paired, so a stranger can't make this node buffer it.
 ## Storage limit
 
 A node has an optional **storage limit** (`stemma storage --limit 500GB`, new stores start at 500 GB)
-and always keeps 1 GiB of the drive free. It governs new data only: an upload, a fetch or a push
+and always keeps 1 GiB of the drive free. It governs new data only: an upload, a fetch, a push, a conversion or text saved from the browser
 that would pass it is refused before anything is written. A fetch estimates its size from the
 file lists it has just read; a push asks the receiver for its room and refuses before sending
 a byte; a pushed object past the limit is refused with `507`. Existing data is never removed

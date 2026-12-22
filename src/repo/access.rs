@@ -237,6 +237,7 @@ impl Repo {
         )?)
     }
 
+    #[cfg(test)]
     pub fn set_creator(&mut self, project: ProjectId, user_id: i64) -> Result<()> {
         self.conn.execute(
             "UPDATE projects SET created_by = ?2 WHERE id = ?1",

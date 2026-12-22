@@ -49,6 +49,19 @@ pub struct UserInfo {
     pub created_at: u64,
 }
 
+/// Everything the account could sign in with, apart from its password.
+fn revoke_credentials(tx: &rusqlite::Transaction<'_>, user: i64) -> Result<()> {
+    for sql in [
+        "DELETE FROM sessions WHERE user_id = ?1",
+        "DELETE FROM api_tokens WHERE user_id = ?1",
+        "DELETE FROM webauthn_credentials WHERE user_id = ?1",
+        "DELETE FROM invites WHERE user_id = ?1",
+    ] {
+        tx.execute(sql, [user])?;
+    }
+    Ok(())
+}
+
 impl Repo {
     pub fn create_user_with_role(
         &mut self,
@@ -178,12 +191,8 @@ impl Repo {
             "UPDATE users SET password_hash = ?1 WHERE id = ?2",
             params![password_hash, id],
         )?;
-        tx.execute("DELETE FROM invites WHERE user_id = ?1", [id])?;
-        tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])?;
-        // An invite is also the reset link after a compromise: whatever the old holder could sign
-        // in with goes.
-        tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [id])?;
-        tx.execute("DELETE FROM webauthn_credentials WHERE user_id = ?1", [id])?;
+        // An invite is also the reset link after a compromise.
+        revoke_credentials(&tx, id)?;
         tx.commit()?;
         Ok((id, name))
     }
@@ -222,13 +231,7 @@ impl Repo {
             "UPDATE users SET password_hash = ?1 WHERE id = ?2",
             params![password_hash, user.id],
         )?;
-        tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user.id])?;
-        tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [user.id])?;
-        tx.execute(
-            "DELETE FROM webauthn_credentials WHERE user_id = ?1",
-            [user.id],
-        )?;
-        tx.execute("DELETE FROM invites WHERE user_id = ?1", [user.id])?;
+        revoke_credentials(&tx, user.id)?;
         tx.commit()?;
         Ok(())
     }
@@ -310,13 +313,7 @@ impl Repo {
             )));
         }
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user.id])?;
-        tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [user.id])?;
-        tx.execute("DELETE FROM invites WHERE user_id = ?1", [user.id])?;
-        tx.execute(
-            "DELETE FROM webauthn_credentials WHERE user_id = ?1",
-            [user.id],
-        )?;
+        revoke_credentials(&tx, user.id)?;
         tx.execute("DELETE FROM project_members WHERE user_id = ?1", [user.id])?;
         tx.execute("DELETE FROM file_favorites WHERE user_id = ?1", [user.id])?;
         tx.execute("DELETE FROM user_prefs WHERE user_id = ?1", [user.id])?;

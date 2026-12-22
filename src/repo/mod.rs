@@ -261,6 +261,37 @@ fn validate_name(kind: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether `project` has a line called `name`.
+fn line_exists(conn: &Connection, project: ProjectId, name: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM lines WHERE project_id = ?1 AND name = ?2",
+            params![project, name],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// A new line that starts at `head` (`None`: with no versions).
+fn insert_line(
+    conn: &Connection,
+    project: ProjectId,
+    name: &str,
+    head: Option<&Hash>,
+    now: i64,
+) -> Result<()> {
+    if line_exists(conn, project, name)? {
+        return Err(RepoError::AlreadyExists(format!("line {name:?}")));
+    }
+    conn.execute(
+        "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
+         VALUES (?1, ?2, ?3, ?4, ?3)",
+        params![project, name, head.map(|h| h.to_hex()), now],
+    )?;
+    Ok(())
+}
+
 impl Repo {
     pub fn open(dd: &DataDir) -> Result<Self> {
         Self::with_connection(dd, db::open(&dd.db_path())?)
@@ -317,7 +348,23 @@ impl Repo {
         Ok(())
     }
 
+    /// A project with no owner, for tests of what is under access control.
+    #[cfg(test)]
     pub fn create_project(&mut self, name: &str) -> Result<ProjectId> {
+        self.create_project_as(name, None, &crate::identity::random_hex(16))
+    }
+
+    pub fn create_project_owned(&mut self, name: &str, owner: i64) -> Result<ProjectId> {
+        self.create_project_as(name, Some(owner), &crate::identity::random_hex(16))
+    }
+
+    /// All or nothing: a project left without its owner could be opened by nobody.
+    fn create_project_as(
+        &mut self,
+        name: &str,
+        owner: Option<i64>,
+        uid: &str,
+    ) -> Result<ProjectId> {
         validate_name("project", name)?;
         let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
@@ -331,22 +378,18 @@ impl Repo {
             )));
         }
         tx.execute(
-            "INSERT INTO projects (name, created_at, uid) VALUES (?1, ?2, ?3)",
-            params![name, now, crate::identity::random_hex(16)],
+            "INSERT INTO projects (name, created_at, uid, created_by) VALUES (?1, ?2, ?3, ?4)",
+            params![name, now, uid, owner],
         )?;
         let id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO lines (project_id, name, head_snapshot_id, created_at) VALUES (?1, ?2, NULL, ?3)",
-            params![id, MAIN_LINE, now],
-        )?;
+        insert_line(&tx, id, MAIN_LINE, None, now)?;
+        if let Some(owner) = owner {
+            tx.execute(
+                "INSERT INTO project_members (project_id, user_id, role) VALUES (?1, ?2, ?3)",
+                params![id, owner, Access::Owner.as_str()],
+            )?;
+        }
         tx.commit()?;
-        Ok(id)
-    }
-
-    pub fn create_project_owned(&mut self, name: &str, owner: i64) -> Result<ProjectId> {
-        let id = self.create_project(name)?;
-        self.set_member_by_id(id, owner, Access::Owner)?;
-        self.set_creator(id, owner)?;
         Ok(id)
     }
 
@@ -531,22 +574,7 @@ impl Repo {
         let snap = self.resolve_in(project, from)?;
         let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
-        let exists = tx
-            .query_row(
-                "SELECT 1 FROM lines WHERE project_id = ?1 AND name = ?2",
-                params![project, new_line],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if exists {
-            return Err(RepoError::AlreadyExists(format!("line {new_line:?}")));
-        }
-        tx.execute(
-            "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
-             VALUES (?1, ?2, ?3, ?4, ?3)",
-            params![project, new_line, snap.to_hex(), now],
-        )?;
+        insert_line(&tx, project, new_line, Some(&snap), now)?;
         tx.commit()?;
         Ok(snap)
     }
@@ -555,22 +583,7 @@ impl Repo {
         validate_name("line", name)?;
         let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
-        let exists = tx
-            .query_row(
-                "SELECT 1 FROM lines WHERE project_id = ?1 AND name = ?2",
-                params![project, name],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if exists {
-            return Err(RepoError::AlreadyExists(format!("line {name:?}")));
-        }
-        tx.execute(
-            "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
-             VALUES (?1, ?2, NULL, ?3, NULL)",
-            params![project, name, now],
-        )?;
+        insert_line(&tx, project, name, None, now)?;
         tx.commit()?;
         Ok(())
     }

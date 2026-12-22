@@ -316,7 +316,7 @@ pub async fn zip(
             },
         );
         if let Err(e) = result {
-            let _ = tx.blocking_send(Err(e));
+            files::cut_short("a .zip", &e, &tx);
         }
     });
     let what = match &q.path {

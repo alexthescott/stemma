@@ -358,7 +358,6 @@ fn show(tray: &TrayIcon, result: &Result<Status, String>) -> Dot {
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    #[allow(unused_mut)]
     let mut builder = EventLoopBuilder::<Msg>::with_user_event();
     // `main` runs the CLI on a big-stack thread; a Windows message loop belongs to its thread.
     #[cfg(target_os = "windows")]
@@ -366,7 +365,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         use tao::platform::windows::EventLoopBuilderExtWindows;
         builder.with_any_thread(true);
     }
-    #[allow(unused_mut)]
+    #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
     let mut event_loop = builder.build();
     #[cfg(target_os = "macos")]
     {

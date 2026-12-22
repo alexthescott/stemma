@@ -529,15 +529,19 @@ impl Repo {
 
     /// After a history purge: clears labels and deletes notes as tombstones, so peers drop them
     /// too.
-    pub(crate) fn file_meta_forget(&mut self, project: ProjectId, hashes: &[Hash]) -> Result<()> {
+    pub(super) fn file_meta_forget(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        project: ProjectId,
+        hashes: &[Hash],
+    ) -> Result<()> {
         let now = to_sql_int(self.now());
         let node = self.node.public_hex();
-        let tx = self.conn.transaction()?;
         for h in hashes {
-            if let Some(old) = get_label(&tx, project, h)? {
+            if let Some(old) = get_label(tx, project, h)? {
                 if old.color.is_some() {
                     put_label(
-                        &tx,
+                        tx,
                         project,
                         &Label {
                             hash: *h,
@@ -563,7 +567,6 @@ impl Repo {
                 params![project, h.to_hex()],
             )?;
         }
-        tx.commit()?;
         Ok(())
     }
 }

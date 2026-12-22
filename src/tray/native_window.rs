@@ -101,7 +101,6 @@ fn to_browser(target: &str) {
 }
 
 fn event_loop() -> tao::event_loop::EventLoop<Msg> {
-    #[allow(unused_mut)]
     let mut builder = EventLoopBuilder::<Msg>::with_user_event();
     // `main` runs the CLI on a big-stack thread; a Windows message loop belongs to its thread.
     #[cfg(target_os = "windows")]
@@ -109,7 +108,7 @@ fn event_loop() -> tao::event_loop::EventLoop<Msg> {
         use tao::platform::windows::EventLoopBuilderExtWindows;
         builder.with_any_thread(true);
     }
-    #[allow(unused_mut)]
+    #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
     let mut event_loop = builder.build();
     #[cfg(target_os = "macos")]
     if test_mode() {

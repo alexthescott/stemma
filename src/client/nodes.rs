@@ -79,6 +79,7 @@ pub fn fold_duplicates(creds: &mut Credentials, server: &str) -> Vec<(String, En
 /// sign-in; its links follow and its old token is revoked in the background. Returns the count.
 pub fn tidy(cfg: &Path) -> usize {
     let result = (|| -> ClientResult<Vec<(String, String, Entry)>> {
+        let _held = creds::lock(cfg)?;
         let mut all = creds::load(cfg)?;
         let mut folded = Vec::new();
         let keepers: Vec<(String, Vec<String>)> = all
@@ -132,6 +133,7 @@ pub fn tidy(cfg: &Path) -> usize {
 /// Forgets the sign-in here first (so it is gone even when the node can't be reached), then asks
 /// the node to end the token. Followed folders stay as they are. Returns whether the node confirmed.
 pub fn sign_out(cfg: &Path, server: &str) -> ClientResult<bool> {
+    let held = creds::lock(cfg)?;
     let mut all = creds::load(cfg)?;
     let server = signed_in_as(&all, server);
     let Some(entry) = all.servers.remove(&server) else {
@@ -140,6 +142,7 @@ pub fn sign_out(cfg: &Path, server: &str) -> ClientResult<bool> {
         )));
     };
     creds::save(cfg, &all)?;
+    drop(held);
     picked().lock_or_recover().remove(&server);
     if let Some(cache) = creds::cache_dir() {
         super::webcache::Store::new(&cache).purge(&server, &entry.user);
@@ -249,6 +252,7 @@ pub fn fill_in(cfg: &Path, server: &str, http: &Http) {
         return;
     }
     let result = (|| -> ClientResult<()> {
+        let _held = creds::lock(cfg)?;
         let mut all = creds::load(cfg)?;
         let Some(e) = all.servers.get_mut(server) else {
             return Ok(());

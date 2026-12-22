@@ -542,35 +542,32 @@ impl Repo {
                 "nothing in this project's history matches those paths".into(),
             ));
         }
-        let now = to_sql_int(self.now());
-        self.write_rewritten_history(project, &plan)?;
+        let record = self.write_rewritten_history(project, &plan)?;
+        // From here on an interruption leaves only objects nothing names, which gc takes.
         let mut done = self.free_garbage(&plan.garbage, grace)?;
         // A purged file's content that no version holds any more: its previews should go too.
         let held = self.matched_files_held_by(self.all_snapshot_ids()?, &plan.matched_files)?;
         done.unreferenced_files = not_in(&plan.matched_files, &held);
-        // Labels and notes on files this project no longer holds anywhere in its history are
-        // erased too (as tombstones, so peers drop them as well).
-        let in_project =
-            self.matched_files_held_by(self.project_snapshot_ids(project)?, &plan.matched_files)?;
-        self.file_meta_forget(project, &not_in(&plan.matched_files, &in_project))?;
         self.conn.execute(
-            "INSERT INTO history_purges (project_name, at, paths, versions_rewritten, objects_removed, bytes_freed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "UPDATE history_purges SET objects_removed = ?1, bytes_freed = ?2 WHERE id = ?3",
             params![
-                plan.project,
-                now,
-                plan.patterns.join("\n"),
-                crate::db::count_to_sql(plan.versions_rewritten),
                 crate::db::count_to_sql(done.objects_removed),
-                to_sql_int(done.bytes_freed)
+                to_sql_int(done.bytes_freed),
+                record
             ],
         )?;
         Ok((plan, done))
     }
 
     /// Stores the replacement versions, then in one transaction moves the lines onto them,
-    /// aliases and rehomes the old ones and removes those nothing needs.
-    fn write_rewritten_history(&mut self, project: ProjectId, plan: &PurgePlan) -> Result<()> {
+    /// aliases and rehomes the old ones, removes those nothing needs, erases the labels and notes
+    /// of what is gone and records the purge. A second run would find nothing to purge, so none of
+    /// it may be left for later. Returns the record's id.
+    pub(super) fn write_rewritten_history(
+        &mut self,
+        project: ProjectId,
+        plan: &PurgePlan,
+    ) -> Result<i64> {
         // Objects first (all new and content-addressed, so harmless if the next step fails).
         for bytes in plan.new_manifests.values() {
             self.blobs.put(bytes)?;
@@ -579,7 +576,11 @@ impl Repo {
             self.blobs.put(&r.snapshot.encode())?;
         }
         let now = to_sql_int(self.now());
-        let tx = self.conn.transaction()?;
+        // Unchecked only so the reads below can go through `self`; `&mut self` rules out a second.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         for r in &plan.rewrites {
             insert_snapshot(&tx, project, &r.id, &r.snapshot)?;
             super::sigs::insert_node_sigs(&tx, &self.node, &r.id.to_hex())?;
@@ -626,8 +627,24 @@ impl Repo {
                AND snapshot_id NOT IN (SELECT id FROM snapshots WHERE project_id = ?2)",
             params![now, project],
         )?;
+        // Files this project no longer holds anywhere in its history lose their labels and notes
+        // (as tombstones, so peers drop them as well).
+        let in_project =
+            self.matched_files_held_by(self.project_snapshot_ids(project)?, &plan.matched_files)?;
+        self.file_meta_forget(&tx, project, &not_in(&plan.matched_files, &in_project))?;
+        tx.execute(
+            "INSERT INTO history_purges (project_name, at, paths, versions_rewritten, objects_removed, bytes_freed)
+             VALUES (?1, ?2, ?3, ?4, 0, 0)",
+            params![
+                plan.project,
+                now,
+                plan.patterns.join("\n"),
+                crate::db::count_to_sql(plan.versions_rewritten),
+            ],
+        )?;
+        let record = tx.last_insert_rowid();
         tx.commit()?;
-        Ok(())
+        Ok(record)
     }
 
     /// Deletes the planned garbage, except objects written within `grace`.

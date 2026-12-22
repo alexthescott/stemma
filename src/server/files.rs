@@ -336,7 +336,7 @@ fn build(
                 Source::File(path) => produce_file(&path, start, len, &tx),
             };
             if let Err(e) = result {
-                let _ = tx.blocking_send(Err(e));
+                cut_short("a file", &e, &tx);
             }
         });
         Response::new(Body::from_stream(ReceiverStream::new(rx)))
@@ -360,6 +360,15 @@ fn build(
 }
 
 type Tx = mpsc::Sender<io::Result<Bytes>>;
+
+/// Ends a download that has already begun. Its status is long sent, so the log is the only place
+/// that says why; one the other side gave up on is not worth a line.
+pub(super) fn cut_short(what: &str, e: &io::Error, tx: &Tx) {
+    if !tx.is_closed() {
+        log_warn!("files", "a download of {what} was cut short: {e}");
+    }
+    let _ = tx.blocking_send(Err(io::Error::new(e.kind(), e.to_string())));
+}
 
 fn produce_chunks(
     state: &AppState,

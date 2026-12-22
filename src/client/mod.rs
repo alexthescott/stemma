@@ -151,8 +151,7 @@ pub fn login_with(c: Credentials<'_>, dir: &Path) -> Result<SignedIn, Box<dyn Er
         return Err("no name given".into());
     }
     let device = c.device.unwrap_or_else(default_device_name);
-    let mut creds = creds::load(dir)?;
-    let previous = creds.servers.get(&server.base).cloned();
+    creds::load(dir)?; // unreadable sign-ins are found before a token is made for nothing
 
     let reply = request_token(&server, user, c.password, &device, c.expires_days)?;
     let field = |k: &str| {
@@ -178,10 +177,14 @@ pub fn login_with(c: Credentials<'_>, dir: &Path) -> Result<SignedIn, Box<dyn Er
         ..Default::default()
     };
     nodes::learn_from(&mut entry, &reply.body);
+    let held = creds::lock(dir)?;
+    let mut creds = creds::load(dir)?;
+    let previous = creds.servers.get(&server.base).cloned();
     creds.servers.insert(server.base.clone(), entry);
     // Signed in to a node already known at another address: keep one sign-in, at this address.
     let folded = nodes::fold_duplicates(&mut creds, &server.base);
     creds::save(dir, &creds)?;
+    drop(held);
     let old: Vec<String> = folded.iter().map(|(s, _)| s.clone()).collect();
     nodes::repoint(dir, &old, &server.base)?;
 
@@ -262,11 +265,13 @@ pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
 }
 
 pub fn logout(url: Option<&str>, dir: &Path) -> CliResult {
+    let held = creds::lock(dir)?;
     let mut creds = creds::load(dir)?;
     let (server, entry) = pick_server(&creds, url)?;
     // Forget locally first: even if the server can't be reached, this device is signed out.
     creds.servers.remove(&server.base);
     creds::save(dir, &creds)?;
+    drop(held);
     if let Some(cache) = creds::cache_dir() {
         webcache::Store::new(&cache).purge(&server.base, &entry.user);
     }

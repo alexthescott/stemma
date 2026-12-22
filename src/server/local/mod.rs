@@ -147,8 +147,15 @@ impl LocalState {
         }
         let me = self.clone();
         std::thread::spawn(move || {
+            /// Put back however the look ends: a panic would otherwise stop every later one.
+            struct Done(Arc<std::sync::atomic::AtomicBool>);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    self.0.store(false, SeqCst);
+                }
+            }
+            let _done = Done(me.looking.clone());
             me.refresh();
-            me.looking.store(false, SeqCst);
         });
     }
 
