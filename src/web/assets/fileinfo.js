@@ -1,8 +1,7 @@
-import { h, fmtBytes, whenClosed, plural } from './dom.js';
+import { h, fmtBytes, openDialog, plural } from './dom.js';
 import { fileMetaPanel } from './filemeta.js';
 import { parentOf, baseName, within } from './editmodel.js';
 import { kindLabel } from './deskutil.js';
-/** Files, folders and total size at `path` (a file, a folder, or '' for the top level). */
 export function summarize(staged, path) {
     const f = staged.files.get(path);
     if (f)
@@ -65,7 +64,5 @@ export function openInfo({ staged, ref, meta, itemOf }, paths) {
     }
     const title = paths.length === 1 ? baseName(paths[0]) : `${paths.length} items`;
     const dialog = h('dialog', { class: 'wide info-dialog', 'aria-label': `Info: ${title}` }, h('div', { class: 'stack' }, h('h2', null, title), h('dl', { class: 'info-grid' }, rows), extra, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
 }

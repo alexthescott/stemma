@@ -1,5 +1,3 @@
-// Tracks kept offline on a device that opens a node from elsewhere (docs/architecture.md, "Offline
-// listening"). The page writes the cache itself: the service worker never answers files.
 import { h, fmtBytes } from './dom.js';
 import { raw, urls } from './api.js';
 import { instance } from './instance.js';
@@ -9,7 +7,6 @@ export const AUDIO_CACHE = 'stemma-audio-v1';
 const BROWSER_AUDIO = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus']);
 const PROBE_MS = 4000;
 const ext = (path) => (path.includes('.') ? path.split('.').pop().toLowerCase() : '');
-/** Only where the files are not already on this computer (a node's own, or a synced folder's). */
 export const canKeepOffline = () => instance().kind === 'remote' && typeof caches !== 'undefined';
 const keyUrl = (project, hash) => `/offline-audio/${encodeURIComponent(project)}/${hash}`;
 function describe(req, res) {
@@ -23,7 +20,6 @@ function describe(req, res) {
         at: Number(res.headers.get('x-stemma-at')) || 0,
     };
 }
-/** Everything kept, optionally for one project. */
 export async function keptTracks(project) {
     if (typeof caches === 'undefined' || !(await caches.has(AUDIO_CACHE)))
         return [];
@@ -49,7 +45,6 @@ export async function removeKept(project, hash) {
 }
 const listeners = new Set();
 const changed = () => listeners.forEach((fn) => fn());
-/** The playable copy: the original for formats browsers play, else the node's compressed one. */
 async function download(project, ref, path) {
     if (BROWSER_AUDIO.has(ext(path))) {
         const res = await raw(urls.file(project, ref, path));
@@ -62,7 +57,6 @@ async function download(project, ref, path) {
         throw new FormError('the node could not make a playable copy of this file');
     return made.res;
 }
-/** Streams the file into the cache; `progress` gets the bytes so far. A short copy is removed again, so an entry is always whole. */
 export async function keepTrack(project, ref, path, hash, size, progress) {
     const res = await download(project, ref, path);
     if (!res.body)
@@ -81,7 +75,6 @@ export async function keepTrack(project, ref, path, hash, size, progress) {
     try {
         const cache = await caches.open(AUDIO_CACHE);
         await cache.put(keyUrl(project, hash), new Response(counted, { headers }));
-        // A dropped connection must not leave half a track that looks kept.
         if (length && seen !== Number(length)) {
             await cache.delete(keyUrl(project, hash));
             throw new FormError('the download stopped early; nothing was kept.');
@@ -96,8 +89,6 @@ export async function keepTrack(project, ref, path, hash, size, progress) {
     changed();
 }
 const blobUrls = new Map();
-/** A blob address for the kept copy when the node can't be reached; null to stream from the node.
- *  Asking the node first also drops a copy it no longer gives to this person. */
 export async function keptSource(project, ref, path, hash) {
     if (!canKeepOffline())
         return null;
@@ -115,7 +106,7 @@ export async function keptSource(project, ref, path, hash) {
         if (res.status !== 503 && !res.headers.get('x-stemma-offline'))
             return null;
     }
-    catch { /* no node answered: play the kept copy */ }
+    catch { }
     finally {
         clearTimeout(timer);
     }
@@ -129,13 +120,11 @@ export async function keptSource(project, ref, path, hash) {
     blobUrls.set(`${project}\u0000${hash}`, url);
     return url;
 }
-/** One line for a "keep offline" button's state. */
 function label(kept, hash) {
     if (!kept)
         return 'keep offline';
     return kept.hash === hash ? '✓ kept offline' : 'keep this version offline';
 }
-/** For a track's page: keep, or remove what is kept. Null where it doesn't apply. */
 export function keepTrackButton(project, ref, path, hash, size) {
     if (!canKeepOffline())
         return null;
@@ -161,7 +150,6 @@ export function keepTrackButton(project, ref, path, hash, size) {
             else {
                 const older = (await keptTracks(project)).filter((t) => t.path === path);
                 await keepTrack(project, ref, path, hash, size, (n) => { note.textContent = `${fmtBytes(n)} of ${fmtBytes(size)}`; });
-                // The older copy goes only once the new one is in.
                 for (const t of older)
                     await removeKept(project, t.hash);
             }
@@ -185,7 +173,6 @@ export function keepTrackButton(project, ref, path, hash, size) {
     void draw();
     return box;
 }
-/** For a project's page: every audio file of this version, one at a time. */
 export function keepProjectButton(project, tree) {
     const audio = tree.entries.filter((e) => e.kind === 'audio');
     if (!canKeepOffline() || !audio.length)

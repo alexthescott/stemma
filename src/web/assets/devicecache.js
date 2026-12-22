@@ -1,5 +1,3 @@
-// The service worker (sw.ts) fills these caches; the page may read and empty them (same origin).
-// iOS reports only rough totals, so the sizes are estimates.
 import { h, windowBox, fmtBytes, plural } from './dom.js';
 import { errorText } from './util.js';
 import { keptTracks, removeKept } from './offline.js';
@@ -12,7 +10,6 @@ const GROUPS = [
     ['art', 'cover art and avatars'],
     ['songs', 'tracks kept offline'],
 ];
-/** Which group a kept answer belongs to (mirrors `classify` in sw.ts). */
 export function groupOf(cacheName, url) {
     if (cacheName.includes('shell'))
         return 'app';

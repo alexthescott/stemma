@@ -1,6 +1,6 @@
 // Nothing changes until the person presses merge, which makes one new version. This file holds
 // the dialog's state; mergeviews.ts draws each step.
-import { h, clear, whenClosed } from './dom.js';
+import { h, clear, openDialog } from './dom.js';
 import { get, post, mergeUrls } from './api.js';
 import type { MergePreview, MergeResult } from './model.js';
 import { errorText } from './util.js';
@@ -32,11 +32,9 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
   const error = h('p', { class: 'error', role: 'alert' });
   const note = h('input', { type: 'text', 'aria-label': 'Message', placeholder: '' });
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide merge-flow' }, h('div', { class: 'stack' }, body, error));
-  whenClosed(dialog, () => {
+  openDialog(dialog, () => {
     if (result) onDone?.(into); // the page behind shows the merged line, however the dialog was left
   });
-  document.body.append(dialog);
-  dialog.showModal();
 
   const close = () => dialog.close();
 

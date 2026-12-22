@@ -10,14 +10,11 @@ const conflictText = {
     mine_deleted: 'removed here, changed on the node',
 };
 const stat = (n, text) => h('div', { class: 'ls-stat' }, h('strong', null, String(n)), text);
-// A move is a delete and an add copied from the deleted name; both halves count once, as moved.
-// A copy whose original stays is an add (that says where it came from).
 function moveTest(items) {
     const gone = new Set(items.filter((i) => i.op === 'delete' && i.moved).map((i) => i.path));
     return (i) => (i.op === 'add' && !!i.from && gone.has(i.from)) || (i.op === 'delete' && !!i.moved);
 }
 const noFolders = { made: [], removed: [] };
-// An empty folder made or removed counts as added or deleted, and is listed with a trailing slash.
 const folderItems = (dirs, op) => dirs.map((d) => ({ path: `${d}/`, op }));
 function planStats(items, conflicts, folders) {
     const isMove = moveTest(items);
@@ -25,7 +22,6 @@ function planStats(items, conflicts, folders) {
     const moved = items.filter((i) => i.op === 'add' && isMove(i)).length;
     return h('div', { class: 'ls-stats' }, stat(n('add') + folders.made.length, 'added'), moved ? stat(moved, 'moved') : null, stat(n('replace'), 'replaced'), stat(n('delete') + folders.removed.length, 'deleted'), stat(conflicts.length, 'your choice'));
 }
-/** null when nothing comes from the node (a stash). */
 function downloadLine(r) {
     if (r.download_bytes == null)
         return null;
@@ -65,13 +61,10 @@ function appliedWindow(done, dir) {
 }
 const busyOf = (e) => e instanceof ApiError && e.status === 409 && e.body?.busy === true ? e.body : null;
 const clock = (secs) => fmtTime(secs, { seconds: true });
-/** "a sync of this folder is already running (applying a plan, started 16:25:35)". */
 export function busyText(b) {
     const since = b.started ? `, started ${clock(b.started)}` : '';
     return `a sync of this folder is already running (${b.what || 'syncing'}${since})`;
 }
-// Another sync has the folder: nothing failed, so say it calmly and look again when it ends. No
-// button: a retry could only queue a second sync.
 function busyWindows(dir, b, onDone) {
     let ended = false;
     const running = (a) => a.busy.some((x) => sameDir(x.folder, dir)) || a.jobs.some((j) => sameDir(j.folder, dir));
@@ -116,7 +109,6 @@ export async function planView(root, dir, kind) {
     root.append(h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ' / ', h('a', { href: folderLink }, basename(dir)), ' / plan'), h('h1', null, reapply ? 'put your stash back' : 'review before anything changes'), h('p', null, 'this is exactly what will happen to ', h('span', { class: 'ls-path' }, dir), '. nothing has happened yet. anything that would be replaced and that the node has never seen is kept in the recovery folder first.'), err);
     const body = h('div');
     root.append(body);
-    // Set from the click until the answer: the plan cannot change, or be sent twice, while it is applied.
     let applying = false;
     const choose = (path, value) => {
         if (applying)
@@ -129,7 +121,6 @@ export async function planView(root, dir, kind) {
         clear(body);
         body.append(...busyWindows(dir, b, () => { recheck().catch((e) => { err.textContent = errorText(e); }); }));
     };
-    // No plan to show: it was applied already (a reload, or opened from history), or another sync did it.
     const nothingLeft = (now, title) => {
         clear(body);
         body.append(windowBox(title, [
@@ -145,8 +136,6 @@ export async function planView(root, dir, kind) {
         }
         nothingLeft(now, 'the other sync finished');
     }
-    // The answer comes only when every file is in place, so the plan gives way at once to the
-    // transfer's progress (from the activity feed) and comes back if the apply fails.
     const applyNow = async () => {
         if (applying)
             return;
@@ -172,7 +161,7 @@ export async function planView(root, dir, kind) {
                 body.replaceChildren(...plan);
                 throw e;
             }
-            location.hash = folderLink; // the folder's page says what arrived and offers resume
+            location.hash = folderLink;
             return;
         }
         finally {
@@ -182,25 +171,29 @@ export async function planView(root, dir, kind) {
         clear(body);
         body.append(appliedWindow(done, dir));
     };
+    let asked = 0;
     async function draw() {
+        const mine = ++asked;
         let r;
         try {
             r = await post(endpoint, { dir, choices, label });
         }
         catch (e) {
+            if (mine !== asked)
+                return;
             const busy = busyOf(e);
             if (!busy)
                 throw e;
             showBusy(busy);
             return;
         }
+        if (mine !== asked || applying)
+            return;
         const open = r.unresolved.length;
         const go = h('button', { class: 'button primary', type: 'button', disabled: open > 0 ? true : null, onclick: () => act(go, err, applyNow) }, open > 0 ? `choose for ${plural(open, 'file')} first` : 'apply this plan');
         clear(body);
         body.append(...planWindows(r, choices, choose).filter(Boolean), windowBox('apply', h('div', { class: 'ls-row' }, go, h('a', { class: 'button', href: folderLink }, 'cancel, change nothing'))));
     }
-    // Asking for a plan the node has nothing for is refused, so a folder already at the node's version
-    // is told so calmly; any other state asks, and the refusal says why.
     if (settled(f)) {
         nothingLeft(f, 'nothing to bring in');
         return;

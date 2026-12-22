@@ -1,4 +1,3 @@
-// Layout is in graphlayout.ts. All text goes through textContent.
 import { h, fmtDate, fmtDay } from './dom.js';
 import { get, urls } from './api.js';
 import { layoutGraph, edgePath, simplifyHistory } from './graphlayout.js';
@@ -11,7 +10,6 @@ function svg(tag, attrs) {
         el.setAttribute(k, v);
     return el;
 }
-/** Returns the element at once; it fills in when ready. */
 export function graphPanel({ project, line, path, headsAt, currentSnap, snapParam, go, pick }) {
     const box = h('div', { class: 'graph' }, h('p', { class: 'muted' }, 'loading the graph…'));
     Promise.all([
@@ -24,7 +22,6 @@ export function graphPanel({ project, line, path, headsAt, currentSnap, snapPara
             return;
         }
         box.replaceChildren(...drawGraph(snapshots, { headsAt, currentSnap, snapParam, go, pick }));
-        // A version picked on the rail: bring it into view and to the keyboard.
         const picked = box.querySelector('.graph-row.picked');
         picked?.scrollIntoView({ block: 'nearest' });
         picked?.focus({ preventScroll: true });
@@ -44,7 +41,6 @@ export function drawGraph(snapshots, { headsAt, currentSnap, snapParam, go, pick
     const canvas = svg('svg', {
         class: 'graph-canvas', width, height, viewBox: `0 0 ${width} ${height}`, 'aria-hidden': 'true',
     });
-    // Edges first so dots sit on top of them.
     for (const e of g.edges) {
         canvas.append(svg('path', {
             d: edgePath(e, { colW: COL_W, rowH: ROW_H }),

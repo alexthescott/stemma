@@ -1,18 +1,15 @@
-import { h, fmtDuration } from './dom.js';
+import { h, fmtDuration, keepFocusIn } from './dom.js';
 import { visibleBars } from './wavemath.js';
 import { audio, autoNextButton, clearTrack, getQueue, getTrack, onChange, playKey, resume, stepButton } from './player.js';
 import { clearPlate, paintPlate, waveformPlate } from './trackart.js';
-const PLAY = '▶︎'; // ︎: the text glyph, not iOS's colour emoji
+const PLAY = '▶︎';
 let dockRefresh = () => { };
-/** Call after the page content changes. */
 export const refreshDock = () => dockRefresh();
-// Colours are read once per theme/highlight change, not per frame.
 let themeEpoch = 0;
 new MutationObserver(() => { themeEpoch++; })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
-/** The played part in the highlight. Returns draw(fraction). */
 function waveDrawer(canvas, bar) {
-    let wc = null; // cached layout: only changes with the track, the canvas width or the theme
+    let wc = null;
     let colors = null;
     let epoch = -1;
     return (frac) => {
@@ -60,7 +57,6 @@ function waveDrawer(canvas, bar) {
         }
     };
 }
-/** Makes `bar` a seek slider: tap or drag (pointer capture, for touch scrubbing), arrow keys. */
 function seekable(bar) {
     const seekTo = (ev) => {
         const r = bar.getBoundingClientRect();
@@ -87,9 +83,6 @@ const togglePlay = () => { if (audio.paused)
 else
     audio.pause(); };
 const nudge = (d) => { audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d)); };
-/** The page-wide player keys, as on YouTube: space or k plays and pauses, j and l go back and
- *  forward 10 seconds. Only while a track is loaded, never while typing, and never over a key
- *  something on the page already handled (the waveform, the file desktop's type-to-find). */
 export function playerKey(ev) {
     if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || !getTrack())
         return false;
@@ -97,13 +90,12 @@ export function playerKey(ev) {
     if (t?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
         return false;
     const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
-    // Space on a focused button or link presses it; that is its job, not the player's.
     if (k === ' ' && t?.closest?.('button, a[href], summary, [role="button"], [role="menuitem"]'))
         return false;
     if (k === ' ' || k === 'k') {
         if (!ev.repeat)
             togglePlay();
-    } // a held key toggles once, not on every repeat
+    }
     else if (k === 'j')
         nudge(-10);
     else if (k === 'l')
@@ -116,7 +108,6 @@ export function playerKey(ev) {
 const trackTitle = (t) => t.tagTitle || t.title || '';
 const artSrc = (t) => t?.artwork?.[0]?.src || '';
 const byline = (t) => [t.artist, t.album].filter(Boolean).join(' · ');
-// The cover, else a picture made here (trackart.ts): never a blank square.
 const setArt = (el, t) => {
     const src = artSrc(t);
     const id = src || `plate:${t.key}:${t.peaks ? t.peaks.length : 0}:${themeEpoch}`;
@@ -184,7 +175,7 @@ function createSheet(onOpened) {
     const queueList = h('ol', { class: 'queue-list' });
     const queueHead = h('h3', { class: 'queue-head' }, 'queue');
     let root = null;
-    let abort = null; // unhooks the sheet's buttons from the player when it closes
+    let abort = null;
     let lastFocus = null;
     function close() {
         if (!root)
@@ -208,6 +199,7 @@ function createSheet(onOpened) {
         const stop = h('button', { type: 'button', class: 'button small', onclick: () => { close(); clearTrack(); } }, 'stop');
         const skip = (d) => () => nudge(d);
         root = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Now playing' }, h('div', { class: 'sheet-top' }, closeBtn, h('span', { class: 'muted' }, 'now playing'), stop), h('div', { class: 'sheet-scroll' }, art, title, sub, bar, h('div', { class: 'sheet-times' }, elapsed, remaining), h('div', { class: 'sheet-controls' }, stepButton(-1, signal, 'button skip'), h('button', { type: 'button', class: 'button', 'aria-label': 'Back 10 seconds', onclick: skip(-10) }, '−10'), play, h('button', { type: 'button', class: 'button', 'aria-label': 'Forward 10 seconds', onclick: skip(10) }, '+10'), stepButton(1, signal, 'button skip')), h('div', { class: 'sheet-opts' }, autoNextButton(signal)), queueHead, queueList));
+        keepFocusIn(root);
         document.body.append(root);
         document.body.classList.add('sheet-open');
         document.addEventListener('keydown', onKey);
@@ -247,9 +239,6 @@ function createSheet(onOpened) {
     };
 }
 export function mountDock() {
-    // In the document, outside #app (which pages replace): iOS only lets the lock screen scrub an
-    // element that is in a page. Detached, it showed the track but with a bar you couldn't grab.
-    // With no `controls` attribute it takes no space.
     if (!audio.isConnected)
         document.body.append(audio);
     const mini = createMiniPlayer();
@@ -260,7 +249,9 @@ export function mountDock() {
         const frac = d ? audio.currentTime / d : 0;
         mini.showTime(frac, d);
         for (const b of [mini.bar, sheet.bar]) {
+            b.setAttribute('aria-valuemin', '0');
             b.setAttribute('aria-valuenow', String(Math.round(audio.currentTime)));
+            b.setAttribute('aria-valuetext', `${fmtDuration(audio.currentTime)} of ${fmtDuration(d)}`);
             b.setAttribute('aria-valuemax', String(Math.round(d)));
         }
         if (sheet.isOpen)
@@ -285,7 +276,6 @@ export function mountDock() {
         paintTime();
     };
     document.body.append(mini.el);
-    // Page content pads by whatever height the dock measures.
     const syncHeight = () => document.body.style.setProperty('--dock-h', `${mini.el.offsetHeight}px`);
     new ResizeObserver(syncHeight).observe(mini.el);
     for (const ev of ['play', 'pause', 'ended'])

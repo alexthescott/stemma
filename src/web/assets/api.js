@@ -1,5 +1,4 @@
 let csrf = '';
-/** Names this page to the node, so the change events its own work causes can be told from others'. */
 export const pageId = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 let onUnauthorized = () => { };
 export class ApiError extends Error {
@@ -7,25 +6,15 @@ export class ApiError extends Error {
 }
 export function setCsrf(token) { csrf = token || ''; }
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
-// Changes to this computer's settings answer 403 `{ needs: 'passkey' }` until the admin confirms
-// with a passkey made on this computer (see webauthn.ts). The page asks once and sends it again.
 let confirmPasskey = null;
 export function setPasskeyConfirmer(fn) { confirmPasskey = fn; }
-/** The CSRF token, and the mark this computer's own server asks for: with no store it serves the
-  *  page and accepts changes only from its own page. */
 function changeHeaders() {
     return { 'x-csrf-token': csrf, 'x-stemma-local': '1', 'x-stemma-page': pageId };
 }
-// A wrong passkey or password answers 401 as well; that is a failed sign-in, not an expired session.
 const isSignInAttempt = (url) => url.endsWith('/api/login') || url.includes('/api/webauthn/login/');
-// A read or a sign-in that takes longer than this is treated as the node being gone. Any other
-// change is waited for: saving or converting big files takes minutes, and giving up would show a
-// failure for something the node goes on to do.
 const TIMEOUT_MS = 20000;
-// Reads can be asked again without harm; a change is never sent twice on its own.
 const READ_RETRIES = 2;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** `fetch` that gives up after a while and turns "could not reach it" into an ApiError with status 0. */
 async function fetchOnce(url, opts) {
     const ctl = new AbortController();
     const timer = opts.method === 'GET' || isSignInAttempt(url) ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : undefined;
@@ -54,6 +43,8 @@ async function send(method, url, opts) {
         }
     }
 }
+export const nodeIsAway = (res) => [502, 503, 504].includes(res.status) || (res.status >= 520 && res.status <= 530)
+    || !!res.headers.get('x-stemma-offline');
 async function request(method, url, body, retried = false) {
     const opts = { method, headers: {}, credentials: 'same-origin' };
     if (body !== undefined) {
@@ -63,8 +54,7 @@ async function request(method, url, body, retried = false) {
     if (method !== 'GET')
         Object.assign(opts.headers, changeHeaders());
     const res = await send(method, url, opts);
-    // This computer's own server says when the node it uses cannot be reached (see app.js's banner).
-    if (res.status === 503 || res.headers.get('x-stemma-offline')) {
+    if (nodeIsAway(res)) {
         const drive = !!res.headers.get('x-stemma-drive-missing');
         window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true, drive } }));
     }
@@ -85,44 +75,26 @@ async function request(method, url, body, retried = false) {
             msg = b.error || msg;
             needs = b.needs || '';
         }
-        catch { /* not json */ }
+        catch { }
         if (res.status === 403 && needs === 'passkey' && confirmPasskey && !retried) {
             await confirmPasskey();
             return request(method, url, body, true);
         }
         const failure = new ApiError(res.status, msg);
         failure.needs = needs;
-        failure.body = detail; // the whole answer, for one that says more than `error` (e.g. `busy`)
+        failure.body = detail;
         throw failure;
     }
     return res.json();
 }
-// The last answer this page got for each GET. A tab switch paints from it at once while the fresh
-// answer is on its way; sign-out forgets it (see app.ts).
-const seen = new Map();
-let asked = 0;
-export const lastSeen = (url) => seen.get(url)?.body;
-export function forgetSeen() { seen.clear(); }
-export const get = async (url) => {
-    const n = ++asked;
-    const body = await request('GET', url);
-    // A slow answer to an older request must not replace a newer one that came back first.
-    if ((seen.get(url)?.asked ?? 0) < n)
-        seen.set(url, { body, asked: n });
-    return body;
-};
-/** A read of something that is not an API answer (a file, a preview, a HEAD probe): same origin,
- * and the caller looks at the status itself. */
+export const get = (url) => request('GET', url);
 export const raw = (url, init = {}) => fetch(url, { credentials: 'same-origin', ...init });
-/** Rejects with the node's status when it says no. */
 export async function getText(url, init) {
     const res = await raw(url, init);
     if (!res.ok)
         throw new ApiError(res.status, res.statusText);
     return res.text();
 }
-/** The first `limit` bytes of `url` as text. Asks for a range, and stops reading at `limit` even
- *  if the answer is the whole file (a proxy that drops Range), so a huge file never loads whole. */
 export async function getTextUpTo(url, limit) {
     const res = await raw(url, { headers: { range: `bytes=0-${limit - 1}` } });
     if (!res.ok)
@@ -150,10 +122,8 @@ export async function getTextUpTo(url, limit) {
         if (at >= all.length)
             break;
     }
-    // `fatal: false`: a cut in the middle of a character shows as one replacement mark.
     return new TextDecoder('utf-8', { fatal: false }).decode(all);
 }
-/** Whether a HEAD of `url` answers 200 (asking is what makes the node build a preview). */
 export const answers = (url) => raw(url, { method: 'HEAD' }).then((r) => r.status === 200, () => false);
 export const post = (url, body) => request('POST', url, body ?? {});
 export async function login(name, password) {
@@ -190,7 +160,6 @@ export const urls = {
     projectNode: (project, peer) => `${proj(project)}/nodes/${encodeURIComponent(peer)}`,
     dismissRemoval: (project, id) => `${proj(project)}/removals/${id}/dismiss`,
 };
-/** PUT/POST a raw file body with progress callbacks (fetch can't report upload progress). */
 export function sendFile(method, url, file, onProgress) {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -198,8 +167,6 @@ export function sendFile(method, url, file, onProgress) {
         for (const [name, value] of Object.entries(changeHeaders()))
             xhr.setRequestHeader(name, value);
         xhr.setRequestHeader('content-type', 'application/octet-stream');
-        // A dead mobile connection can leave a request open forever; with no progress for a minute it
-        // is given up, so the upload's retry takes over.
         let stall = 0;
         const watch = () => { clearTimeout(stall); stall = window.setTimeout(() => xhr.abort(), UPLOAD_STALL_MS); };
         xhr.upload.onprogress = (e) => { watch(); if (e.lengthComputable)
@@ -211,7 +178,7 @@ export function sendFile(method, url, file, onProgress) {
             try {
                 body = JSON.parse(xhr.responseText);
             }
-            catch { /* not json */ }
+            catch { }
             if (xhr.status === 401) {
                 onUnauthorized();
                 reject(new ApiError(401, 'sign in to continue'));
@@ -220,7 +187,7 @@ export function sendFile(method, url, file, onProgress) {
                 resolve(body);
             else {
                 const err = new ApiError(xhr.status, body?.error || xhr.statusText);
-                err.body = body; // e.g. {offset} when a piece arrives out of step
+                err.body = body;
                 reject(err);
             }
         };
@@ -254,7 +221,6 @@ export const accountUrls = {
     token: (id) => `/api/tokens/${encodeURIComponent(id)}`,
     invitePublic: (token) => `/api/invites/${encodeURIComponent(token)}`,
 };
-/** Accept an invite: sets the password and starts a session. */
 export async function acceptInvite(token, password) {
     const r = await post(accountUrls.invitePublic(token), { password });
     setCsrf(r.csrf);

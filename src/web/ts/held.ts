@@ -2,7 +2,7 @@ import { afterPull, pullProject } from './jobs.js';
 import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openPushDialog } from './push.js';
-import { errorText, poll } from './util.js';
+import { errorText } from './util.js';
 import type { HeldNode, HeldNodes, HeldRemoval } from './model.js';
 
 
@@ -41,7 +41,7 @@ export async function heldRow(project: string, onDone: (line?: string) => void):
     try { await post(urls.projectNode(project, n.name), body); onDone(); } catch (err) { fail(err); }
   };
 
-  const pull = (n: HeldNode) => {
+  const pull = () => {
     const note = h('span', { class: 'muted', role: 'status' });
     const btn = h('button', { type: 'button', class: 'button small', onclick: async () => {
       btn.disabled = true;
@@ -53,7 +53,7 @@ export async function heldRow(project: string, onDone: (line?: string) => void):
     return h('span', { class: 'row' }, btn, note);
   };
 
-  const keepAsLine = (n: HeldNode, r: HeldRemoval) => h('button', { type: 'button', class: 'button small', onclick: async () => {
+  const keepAsLine = (r: HeldRemoval) => h('button', { type: 'button', class: 'button small', onclick: async () => {
     error.textContent = '';
     try {
       await post(urls.forkLine(project), { from: r.old_head, line: `${r.line || 'removed'}-kept` });
@@ -67,7 +67,7 @@ export async function heldRow(project: string, onDone: (line?: string) => void):
     const behind = n.lines.some((l) => l.state === 'fast_forward' || l.state === 'diverged' || l.state === 'new');
     const ahead = n.lines.some((l) => l.state === 'ahead');
     const actions: HTMLElement[] = [];
-    if (behind && info.you !== 'viewer') actions.push(pull(n));
+    if (behind && info.you !== 'viewer') actions.push(pull());
     if (ahead && n.may_push && info.you !== 'viewer') {
       actions.push(h('button', { type: 'button', class: 'button small', onclick: () => openPushDialog({ project, peer: n.name, onDone: () => onDone() }) }, 'push'));
     }
@@ -83,7 +83,7 @@ export async function heldRow(project: string, onDone: (line?: string) => void):
       h('span', { class: 'badge', 'data-removal': r.kind }, 'removed'),
       ` ${n.name} ${removalText(r)}. nothing was deleted here.`,
       owner ? h('span', { class: 'row wrap' },
-        r.old_head && r.line && r.kind !== 'unshared' ? keepAsLine(n, r) : null,
+        r.old_head && r.line && r.kind !== 'unshared' ? keepAsLine(r) : null,
         h('button', { type: 'button', class: 'button small', onclick: async () => {
           error.textContent = '';
           try { await post(urls.dismissRemoval(project, r.id), {}); onDone(); } catch (err) { fail(err); }

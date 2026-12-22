@@ -1,6 +1,3 @@
-// 1-bit file icons: 16 x 16 pixel glyphs drawn in currentColor. '#' is ink, 'o' a 50% checker,
-// '.' empty. The page outline and the glyph inside it are separate paths (.fi-base, .fi-mark), so CSS
-// can color the glyph alone (a playing track's waveform).
 const NS = 'http://www.w3.org/2000/svg';
 const GLYPHS = {
     folder: [
@@ -184,7 +181,6 @@ const GLYPHS = {
         '..############..',
     ],
 };
-// Kinds the server names (preview/mod.rs); the rest go by extension.
 const BY_KIND = { dir: 'folder', image: 'image', audio: 'audio', video: 'video', text: 'text', pdf: 'pdf' };
 const BY_EXT = {};
 for (const e of ['als', 'alp', 'logicx', 'ptx', 'ptf', 'flp', 'rpp', 'cpr', 'song', 'bwproject', 'aup3', 'band', 'reason'])
@@ -194,12 +190,10 @@ for (const e of ['mid', 'midi'])
 for (const e of ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'xz', 'bz2'])
     BY_EXT[e] = 'archive';
 const extOf = (name) => (name.includes('.') ? name.split('.').pop().toLowerCase() : '');
-/** `kind` from the server ('dir' for a folder); `name` picks a glyph for kinds it doesn't name. */
 export function fileIconName(kind, name = '') {
     return BY_KIND[kind || ''] || BY_EXT[extOf(name)] || 'other';
 }
 const lit = (c, x, y) => c === '#' || (c === 'o' && (x + y) % 2 === 0);
-/** One path of unit squares, a horizontal run at a time. */
 export function glyphPath(rows, keep) {
     let d = '';
     rows.forEach((r, y) => {
@@ -226,7 +220,6 @@ function pathsFor(name) {
     }
     return p;
 }
-/** Decorative: it always sits beside the file's name. */
 export function fileIcon(kind, name = '') {
     const glyph = fileIconName(kind, name);
     const { base, mark } = pathsFor(glyph);

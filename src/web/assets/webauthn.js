@@ -1,5 +1,3 @@
-// The server speaks WebAuthn JSON (binary fields as base64url); navigator.credentials speaks
-// ArrayBuffers. Native PublicKeyCredential.parse*/toJSON are too new to rely on.
 import { post, setCsrf } from './api.js';
 const nativeWindow = window.stemmaWindow;
 const browserPasskeys = () => typeof window.PublicKeyCredential !== 'undefined' &&
@@ -59,17 +57,14 @@ function assertionToJSON(cred) {
         },
     };
 }
-/** The OS prompt was dismissed or no passkey was offered. */
 export class PasskeyCancelled extends Error {
 }
 function guardCeremony(err) {
-    // The platform throws NotAllowedError for both an explicit cancel and a timeout.
     if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
         throw new PasskeyCancelled(err.message);
     }
     throw err;
 }
-/** Runs a ceremony in this page and returns the credential as server JSON. */
 export async function browserCeremony(kind, publicKey) {
     if (kind === 'create') {
         const cred = await navigator.credentials.create({ publicKey: toCreateOptions(publicKey) });
@@ -88,8 +83,6 @@ async function ceremony(kind, publicKey) {
         return guardCeremony(err);
     }
 }
-/** Registers a new passkey for the signed-in user. `label` names the device; `password` re-confirms
- * who is asking, so a borrowed session can't plant a passkey that outlives it. */
 export async function registerPasskey(label, password) {
     const start = await post('/api/webauthn/register/start', { password });
     const credential = await ceremony('create', start.options.publicKey);
@@ -99,8 +92,6 @@ export async function registerPasskey(label, password) {
         label,
     });
 }
-/** Proves the admin at this computer is who they say before a change to its settings. Only a
- * passkey made at `http://localhost` works, so the page must be open at that address. */
 export async function confirmWithPasskey() {
     const start = await post('/api/webauthn/confirm/start');
     const credential = await ceremony('get', start.options.publicKey);
@@ -109,7 +100,6 @@ export async function confirmWithPasskey() {
         credential,
     });
 }
-/** Usernameless login. Returns the same `{ user, role, csrf }` shape as a password login. */
 export async function loginWithPasskey() {
     const start = await post('/api/webauthn/login/start');
     const credential = await ceremony('get', start.options.publicKey);

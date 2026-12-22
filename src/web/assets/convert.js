@@ -1,16 +1,12 @@
-// Converting a sound or video file to wav or mp3 on the node. The result waits there (12 hours)
-// to be downloaded or added to the project as a pending change; nothing is saved by converting.
-import { h, fmtBytes } from './dom.js';
+import { h, fmtBytes, whenClosed } from './dom.js';
 import { get, post } from './api.js';
 import { formDialog } from './formdialog.js';
 import { errorText, poll, enc } from './util.js';
 export const CONVERT_FORMATS = ['wav', 'mp3'];
 const extOf = (path) => (path.includes('.') ? path.slice(path.lastIndexOf('.') + 1).toLowerCase() : '');
-/** Mirrors `server::convert::convertible`. */
 export function convertible(kind, path) {
     return kind === 'audio' || kind === 'video' || ['caf', 'wma'].includes(extOf(path));
 }
-/** Converting to the format a file already is would change nothing. */
 export const alreadyIs = (path, format) => format === 'wav' ? ['wav', 'wave'].includes(extOf(path)) : extOf(path) === format;
 const QUALITY = {
     wav: 'same sample rate, bit depth and channels as the original. sound from a lossy file (like a phone video) is written at 24-bit.',
@@ -39,7 +35,7 @@ export function openConvertDialog(o) {
                 close();
         },
     });
-    form.dialog.addEventListener('close', () => stop.abort());
+    whenClosed(form.dialog, () => stop.abort());
     const show = (s) => {
         if (s.state === 'queued')
             line.textContent = 'waiting for another conversion to finish…';

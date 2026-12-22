@@ -1,10 +1,9 @@
-import { h, clear } from './dom.js';
+import { h } from './dom.js';
 import { get } from './api.js';
 import { enc } from './util.js';
 import type { CompareFile } from './model.js';
 import type { Choices } from './folderkit.js';
 
-type ComparePanel = ReturnType<typeof comparePanel>;
 
 const COMPARE_LABEL: Record<string, string> = { same: 'same', node_only: 'node only', downloaded: 'downloaded', local_only: 'this folder only', differs: 'differs' };
 

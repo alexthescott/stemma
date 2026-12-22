@@ -1,5 +1,3 @@
-// Files sent from the share sheet land here (sw.ts keeps them in IndexedDB): pick a project, then
-// the ordinary upload dialog does the work, so chunking, resuming and naming stay in one place.
 import { h, fmtBytes } from './dom.js';
 import { get } from './api.js';
 import { openUploadDialog } from './upload.js';
@@ -64,7 +62,6 @@ export async function shareInView(root) {
     const items = files.map((f) => ({ file: new File([f.blob], f.name, { type: f.type }), path: f.name }));
     const pick = h('select', { 'aria-label': 'Project' }, h('option', { value: '' }, 'a new project…'), projects.map((p) => h('option', { value: p.name }, p.name)));
     const go = h('button', { type: 'button', class: 'button primary', onclick: () => {
-            // `onDone` runs only after the version is saved, so the waiting copies can go then.
             openUploadDialog({ project: pick.value || null, items, newProject: !pick.value, onDone: (_line, project) => {
                     forget(files.map((f) => f.key)).catch(() => { }).finally(() => { location.hash = `#/p/${encodeURIComponent(project)}`; });
                 } });

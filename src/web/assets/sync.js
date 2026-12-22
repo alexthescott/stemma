@@ -1,11 +1,11 @@
 import { machineAdmin } from './instance.js';
-import { h, clear, windowBox, fmtDate, plural } from './dom.js';
-import { get, lastSeen } from './api.js';
-import { getNodes, nodeUrls } from './jobs.js';
+import { h, windowBox, fmtDate, plural } from './dom.js';
+import { get } from './api.js';
+import { getNodes } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { openMergeDialog } from './merge.js';
-import { enc, errorText } from './util.js';
+import { errorText } from './util.js';
 export const STATES = {
     in_sync: { label: 'in sync', help: 'same version on both sides. nothing to move.', action: null },
     fast_forward: { label: 'pull available', help: 'the peer is ahead and you have nothing it lacks. a pull brings its versions here; your line is not moved until you merge or fast-forward it.', action: 'pull' },
@@ -30,7 +30,6 @@ export async function loadSyncData(me) {
     }
     return { details, heads, nodes, nodesError };
 }
-/** The state that most needs a person, or null when that node holds no copy. */
 export function peerState(p, peer) {
     const rank = ['diverged', 'fast_forward', 'new', 'ahead', 'in_sync', 'unknown'];
     let best = null;

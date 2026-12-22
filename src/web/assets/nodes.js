@@ -1,11 +1,10 @@
-// Fetching only adds copies named line@node; your own lines never move.
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
 import { ago } from './ago.js';
 import { activityWords, getNodes, unpair, nodeUrls } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
-import { hashFor } from './project.js';
+import { hashFor } from './projecttypes.js';
 import { FormError, errorText } from './util.js';
 export async function nodesView(root) {
     const data = await getNodes();
@@ -57,7 +56,6 @@ function thisNode(node, refresh) {
         keyBackup()
     ], 'node-win');
 }
-/** The node's identity key, locked with a passphrase, saved as a file (docs/crypto.md). */
 function keyBackup() {
     const pass = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12', id: 'key-pass' });
     const again = h('input', { type: 'password', autocomplete: 'new-password', id: 'key-again' });
@@ -154,10 +152,7 @@ function peerWindow(p, projects, refresh) {
             } }, 'unlink this node'))
     ], 'peer-win');
 }
-/** Where the page remembers which node is being paired while the browser is away signing in. */
 export const SAME_ACCOUNT_PEER = 'stemma:same-account-peer';
-// Saying the nodes are one person's means signing in at the other node, which then gets a copy of
-// the person's projects and access when it pulls. Saying they are not removes nothing.
 export function kindRow(p, refresh) {
     const err = h('p', { class: 'error', role: 'alert' });
     const same = p.kind === 'same';
@@ -184,7 +179,7 @@ export function kindRow(p, refresh) {
                 try {
                     sessionStorage.setItem(SAME_ACCOUNT_PEER, p.name);
                 }
-                catch { /* the page asks again */ }
+                catch { }
                 location.assign(r.go);
             }
             catch (er) {
@@ -196,11 +191,9 @@ export function kindRow(p, refresh) {
         ? `${p.name} is your own node: your projects and your access to them are kept in step when you sync.`
         : `${p.name} is someone else\u2019s node, or one you have not said is yours. only the owners of a project you clone come with it.`, btn, err);
 }
-/** One of a pairing's settings: what it means now, and the button that changes it. */
 function settingSection(cls, title, said, btn, err) {
     return h('section', { class: cls }, h('h2', null, title), h('div', { class: 'row wrap center' }, h('span', null, said), btn), err);
 }
-/** A setting that is on or off; `ask` is confirmed before turning it off. */
 function switchRow(o) {
     const err = h('p', { class: 'error', role: 'alert' });
     const btn = h('button', { class: `button small${o.on ? '' : ' primary'}`, type: 'button', onclick: async () => {
@@ -219,7 +212,6 @@ function switchRow(o) {
         } }, o.on ? 'stop' : 'allow');
     return settingSection(o.cls, o.title, o.said, btn, err);
 }
-// On between your own nodes, off between two people's until an admin turns it on; off keeps what was allowed.
 export function cloningRow(p, refresh) {
     const on = !!p.cloning_allowed;
     return switchRow({
@@ -229,7 +221,6 @@ export function cloningRow(p, refresh) {
             : `projects can\u2019t be cloned to ${p.name} until you allow it here.`,
     });
 }
-// Off until chosen; turning it off signs out everyone it signed in.
 export function signinRow(p, refresh) {
     const on = !!p.signin_allowed;
     return switchRow({

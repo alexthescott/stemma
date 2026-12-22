@@ -1,5 +1,3 @@
-// Same choice as `stemma install --reach` (src/server/reach.rs). Stemma itself stays on loopback;
-// the reach is what sits in front. A change to this computer, so it asks for the passkey.
 import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { errorText } from './util.js';
@@ -16,7 +14,6 @@ function tailscaleLine(s) {
         return 'tailscale is installed but not signed in. open it and sign in first.';
     return `tailscale is on · this computer is ${t.url ?? '(no name: turn on magicdns)'}${t.serving ? ' · already serving stemma' : ''}`;
 }
-/** Widest first; "only here" when nowhere else. */
 function addressesLine(s) {
     return s.addresses.length
         ? h('p', null, 'other computers reach this node at ', ...s.addresses.flatMap((a, i) => [i ? ', ' : '', h('span', { class: 'ls-path' }, a)]))
@@ -32,7 +29,6 @@ export async function reachWindow() {
         const url = h('input', { type: 'text', inputmode: 'url', id: 'reach-url', placeholder: 'https://node.example.com', value: state.public_url ?? '', autocomplete: 'off' });
         const header = h('input', { type: 'text', id: 'reach-header', placeholder: 'cf-connecting-ip (cloudflare), optional', autocomplete: 'off' });
         const publicRow = h('div', { class: 'ls-form' }, h('label', { for: 'reach-url' }, 'public address'), url, h('label', { for: 'reach-header' }, 'visitor address header'), header);
-        // `hidden` loses to the form's grid layout, so the row is shown and hidden by its style.
         const showPublic = () => { publicRow.style.display = picked === 'public' ? '' : 'none'; };
         const cards = CHOICES.map((c) => {
             const radio = h('input', { type: 'radio', name: 'reach', value: c.mode, checked: c.mode === picked ? true : null,

@@ -1,4 +1,3 @@
-// Layout and routes: docs/decisions/2026-11-30-web-sync-page.md
 import { h, windowBox, plural, basename } from './dom.js';
 import { get, post } from './api.js';
 import { heldRow } from './held.js';
@@ -9,7 +8,6 @@ import { instance, localFolders, machineAdmin } from './instance.js';
 import { ago } from './ago.js';
 import { act, sameDir, tag } from './folderkit.js';
 import { enc, errorText } from './util.js';
-/** More linked nodes than this fold into one column of the table. */
 const MAX_PEER_COLUMNS = 4;
 function waiting(f) {
     const folder = `#/folders/folder?dir=${enc(f.dir)}`;
@@ -32,7 +30,6 @@ function waiting(f) {
 function needsYou(needs) {
     if (!needs.length)
         return null;
-    // Decisions first (diverged, line gone), then the rest.
     const rows = [...needs].sort((a, b) => Number(b.primary) - Number(a.primary));
     return windowBox(`needs you · ${rows.length}`, h('div', { class: 'hub-needs' }, rows.map((n) => h('div', { class: `hub-need${n.primary ? ' hot' : ''}` }, h('div', null, h('strong', null, n.project), ' ', h('span', { class: 'muted' }, n.where), h('br'), h('span', null, n.text)), n.href
         ? h('a', { class: `button small${n.primary ? ' primary' : ''}`, href: n.href }, n.label)
@@ -40,7 +37,6 @@ function needsYou(needs) {
 }
 const mapBox = (kind, name, note, dashed = false) => h('div', { class: `hub-map-box${dashed ? ' dashed' : ''}` }, h('span', { class: 'muted' }, kind), h('strong', null, name), h('span', { class: 'muted' }, note));
 const mapLink = (top, bottom, hot = false, dashed = false) => h('div', { class: `hub-map-link${hot ? ' hot' : ''}${dashed ? ' dashed' : ''}` }, h('strong', null, top), h('span', { class: 'rule' }), h('span', { class: 'muted' }, bottom));
-/** A link with nothing to do is "in step" only when everything behind that was really read. */
 const quiet = (known) => (known ? 'in step' : 'not checked');
 const NOT_READ = new Set(['offline', 'error', 'folder_missing']);
 function hubMap(ov, data, needCount, pushCount) {
@@ -68,7 +64,6 @@ function buildRows(ov, data) {
     const byProject = new Map();
     for (const f of ov?.folders ?? [])
         byProject.set(f.project, [...(byProject.get(f.project) ?? []), f]);
-    // The scope is a label that stays: someone who chose "everything shared with me" sees all.
     const followedOnly = instance().kind === 'client' && ov?.remotes[0]?.scope === 'projects';
     const rows = [];
     const seen = new Set();
@@ -89,7 +84,6 @@ function buildRows(ov, data) {
     }
     return rows;
 }
-/** The glyph is drawn by the stylesheet from the class. */
 function peerCell(row, peer, open) {
     const st = row.detail ? peerState(row.detail, peer) : null;
     if (!st)
@@ -99,7 +93,6 @@ function peerCell(row, peer, open) {
         return h('span', { class: `sync-state sync-${st}`, title: info.help }, info.label);
     return h('button', { class: `sync-state sync-${st} cell-btn`, type: 'button', title: info.help, onclick: () => open(row.project) }, info.label);
 }
-/** The folded column, for more nodes than fit: how many of them have a move for this project. */
 function foldedPeerCell(row, peers, open) {
     const states = peers.map((p) => (row.detail ? peerState(row.detail, p) : null));
     const moves = states.filter((s) => s && STATES[s]?.action).length;
@@ -146,7 +139,6 @@ function projectsTable(opts) {
         cells.push(h('td', null, f ? folderAction(f, err, again)
             : mine ? h('a', { class: 'button small', href: `#/folders/bring?project=${enc(row.project)}` }, 'bring in…')
                 : h('a', { class: 'button small', href: `#/p/${enc(row.project)}` }, 'open')));
-        // The row names its project and state so the live "syncing now" band can mark it while it moves.
         const attrs = f
             ? { class: f.state === 'diverged' ? 'ls-hot' : null, 'data-project': f.project, 'data-dir': f.dir, 'data-state': f.state }
             : { 'data-project': row.project };
@@ -157,7 +149,6 @@ function projectsTable(opts) {
             const body = h('td', { colspan: String(span) });
             const detailTr = h('tr', { class: 'hub-detail', hidden: true }, body);
             body.append(projectWindow(row.detail, data.heads, () => { void again(); }));
-            // Who may read and push this project lives here, not on the project page.
             void heldRow(row.project, () => { void again(); }).then((held) => { if (held)
                 body.append(held); });
             detailRows.set(row.project, detailTr);
@@ -174,7 +165,6 @@ function projectsTable(opts) {
     ], 'hub-projects-win');
 }
 const moveText = (m) => m.kind === 'push' ? `push ${plural(m.count, 'file')} of ${m.project} to the node` : `bring in ${plural(m.count, 'version')} of ${m.project}`;
-/** If a folder changed since the plan was shown, running it is refused and the new plan shown. */
 function safeMoves(folders, again) {
     const ready = folders.filter((f) => !f.interrupted);
     const pushes = ready.filter((f) => f.state === 'pending').length;
@@ -264,9 +254,7 @@ function setupSummary(opts) {
 }
 export async function syncHubView(root, tab, me, again, isStale) {
     const admin = machineAdmin(me.role);
-    // On a node the folders are its host's (admin only); on a sync-only computer, the person's own.
     const mine = localFolders() && (admin || instance().kind === 'client');
-    // Who can reach this node: its admin, at the node's own computer (a change there needs the passkey).
     const hosting = admin && instance().kind === 'host' && !!instance().store;
     const unread = [];
     const soft = (what, p) => p.catch((e) => { unread.push(`${what}: ${errorText(e)}`); return null; });
@@ -277,7 +265,6 @@ export async function syncHubView(root, tab, me, again, isStale) {
     ]);
     if (isStale())
         return;
-    // Folders here and no node signed in: there is nobody to ask about projects, which is not a failure.
     const noNode = instance().kind === 'client' && !!ov && !ov.remotes.length;
     const data = 'failed' in loaded ? null : loaded;
     if ('failed' in loaded && !noNode)

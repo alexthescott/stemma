@@ -1,7 +1,5 @@
-import { h, whenClosed } from './dom.js';
+import { h, openDialog } from './dom.js';
 import { errorText } from './util.js';
-/** A modal form: title, body, an error line, and cancel / submit buttons. The one place that
- *  clears the error, keeps the button off while the request runs, and shows what went wrong. */
 export function formDialog(o) {
     const error = h('p', { class: 'error', role: 'alert' });
     const canSubmit = o.canSubmit ?? (() => true);
@@ -26,9 +24,7 @@ export function formDialog(o) {
                 refresh();
         } }, h('h2', null, o.title), ...o.body, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: close }, o.cancel ?? 'cancel'), ok)));
     refresh();
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
     o.focus?.focus();
     if (o.focus?.type === 'text')
         o.focus.select();

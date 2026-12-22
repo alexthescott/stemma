@@ -3,7 +3,7 @@
 import { h, fmtBytes } from './dom.js';
 import { get } from './api.js';
 import { openUploadDialog } from './upload.js';
-import type { UploadItem } from './upload.js';
+import type { UploadItem } from './uploadpick.js';
 import type { Project } from './model.js';
 import { FormError, errorText } from './util.js';
 

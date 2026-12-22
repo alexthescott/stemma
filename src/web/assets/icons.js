@@ -1,4 +1,3 @@
-// Decorative: every icon sits next to text or inside a control with its own label.
 const NS = 'http://www.w3.org/2000/svg';
 const PATHS = {
     sync: 'M2.5 6h9L9 3.5M13.5 10h-9L7 12.5',
@@ -23,7 +22,7 @@ export function icon(name) {
     const p = document.createElementNS(NS, 'path');
     p.setAttribute('d', PATHS[name]);
     if (name === 'more')
-        p.setAttribute('stroke-width', '2.5'); // three square dots
+        p.setAttribute('stroke-width', '2.5');
     s.append(p);
     for (const [cx, cy, r] of CIRCLES[name] || []) {
         const c = document.createElementNS(NS, 'circle');

@@ -1,5 +1,3 @@
-// Does a password typed on this page cross a network unencrypted? Plain http is fine on this
-// computer and inside a tailnet (WireGuard encrypts it); anywhere else the wifi can read it.
 function loopback(host) {
     return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '::1'
         || /^127(\.\d{1,3}){3}$/.test(host);

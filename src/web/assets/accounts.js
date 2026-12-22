@@ -1,4 +1,4 @@
-import { h, clear, fmtDate, whenClosed } from './dom.js';
+import { h, clear, fmtDate, openDialog } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import { avatar } from './avatar.js';
@@ -47,8 +47,6 @@ const REACH_WHO = {
     lan: 'works for devices on the same wifi as this computer.',
     'this-computer': 'only works on this computer. to invite someone elsewhere, add the address they reach this node at to public_urls in config.toml.',
 };
-/** The invite link at the address that reaches the most people, with the node's other addresses
- *  a tap away. The page's own address is only a fallback: `localhost` here is nobody else's. */
 function linkBox(token, addresses) {
     const options = addresses.length ? addresses : [{ url: location.origin, reach: 'this-computer' }];
     const input = h('input', { type: 'text', readonly: true, 'aria-label': 'Invite link' });
@@ -76,9 +74,7 @@ function linkBox(token, addresses) {
 }
 function showInvite({ user, token, addresses }) {
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `invite link for ${user}`), h('p', { class: 'muted' }, 'send this to them privately. it works once and expires in 7 days. they choose their own password.'), linkBox(token, addresses || []), h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
 }
 export async function usersView(root, me, rerender) {
     const { users } = await get(accountUrls.users);
@@ -86,9 +82,7 @@ export async function usersView(root, me, rerender) {
     const rows = h('ul', { class: 'user-list' });
     for (const u of users) {
         const self = u.name === me;
-        rows.append(h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(u.name, 40), h('div', null, h('strong', null, u.name), ' ', h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role), u.pending && h('span', { class: 'badge' }, 'invited'), u.home && h('span', { class: 'badge', title: `signs in with ${u.home}` }, `via ${u.home}`), self && h('span', { class: 'muted' }, ' (you)'), h('div', { class: 'muted' }, `added ${fmtDate(u.created_at)}`))), h('div', { class: 'row' }, 
-        // Its home node checks its password; there is none here to reset.
-        !u.home && h('button', { class: 'button small', onclick: async () => {
+        rows.append(h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(u.name, 40), h('div', null, h('strong', null, u.name), ' ', h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role), u.pending && h('span', { class: 'badge' }, 'invited'), u.home && h('span', { class: 'badge', title: `signs in with ${u.home}` }, `via ${u.home}`), self && h('span', { class: 'muted' }, ' (you)'), h('div', { class: 'muted' }, `added ${fmtDate(u.created_at)}`))), h('div', { class: 'row' }, !u.home && h('button', { class: 'button small', onclick: async () => {
                 try {
                     showInvite(await post(accountUrls.invite(u.name)));
                 }
@@ -151,7 +145,6 @@ export function passwordDialog() {
         },
     });
 }
-/** Sends the browser to a paired node to confirm it as this account's home (docs/sync-model.md, "Moving an account's home"). */
 export async function moveHomeDialog() {
     const { homes } = await get('/api/signin/homes');
     if (!homes.length) {
@@ -176,8 +169,6 @@ export async function moveHomeDialog() {
         },
     });
 }
-/** Renames the signed-in account. Sessions, passkeys and devices stay signed in; the page reloads
- *  so every place that shows the name picks up the new one. */
 export function nameDialog(user) {
     const name = h('input', { type: 'text', value: user, autocomplete: 'username', required: true, maxlength: 64, pattern: '\\S+', spellcheck: 'false', autocapitalize: 'off' });
     const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
@@ -217,9 +208,7 @@ export async function passkeysDialog() {
     const error = h('p', { class: 'error', role: 'alert' });
     const addBtn = h('button', { class: 'button primary', onclick: () => add() }, 'add a passkey');
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, 'passkeys'), h('p', { class: 'muted' }, 'sign in with Touch ID, Face ID, Windows Hello or your phone instead of a password. passkeys are tied to this site’s address.'), body, error, h('div', { class: 'row end' }, passkeysSupported() ? addBtn : null, h('button', { class: 'button', onclick: () => dialog.close() }, 'done'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
     const when = (ts) => (ts ? fmtDate(ts) : 'never');
     async function load() {
         clear(body);
@@ -228,7 +217,6 @@ export async function passkeysDialog() {
             body.append(h('p', { class: 'muted' }, 'this browser does not support passkeys.'));
             return;
         }
-        // A passkey is bound to the server's configured hostname; elsewhere the browser would refuse.
         const { enabled } = await get('/api/webauthn/available').catch(() => ({ enabled: true }));
         addBtn.hidden = !enabled;
         if (!enabled) {
@@ -259,8 +247,6 @@ export async function passkeysDialog() {
                 }
             } }, 'remove')))));
     }
-    // A form rather than prompt(): the password is masked, a password manager can fill it, and iOS
-    // doesn't block it.
     function add() {
         error.textContent = '';
         const nameInput = h('input', { type: 'text', name: 'passkey-name', value: deviceGuess(), autocomplete: 'off' });
@@ -282,7 +268,6 @@ export async function passkeysDialog() {
                         close();
                         return;
                     }
-                    // The browser's own WebAuthn errors (e.g. SecurityError) explain more than a generic line.
                     throw err instanceof DOMException ? new FormError(`passkey failed: ${err.message}`) : err;
                 }
                 finally {
@@ -299,9 +284,7 @@ export async function passkeysDialog() {
 export async function devicesDialog() {
     const body = h('div', { class: 'stack' });
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, 'signed-in devices'), h('p', { class: 'muted' }, 'computers that sync with this server. to add one, run ', h('code', null, `stemma login ${location.origin}`), ' on it. revoking signs that device out immediately.'), body, h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
     const when = (ts) => (ts ? fmtDate(ts) : 'never');
     async function load() {
         clear(body);

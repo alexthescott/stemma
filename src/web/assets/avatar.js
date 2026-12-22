@@ -1,10 +1,7 @@
-// The server stores one small square PNG per person and never the original photo.
 import { h } from './dom.js';
 import { sendFile, del } from './api.js';
 import { errorText } from './util.js';
-// Names already known to have no picture, so a long history by someone without one asks once.
 const missing = new Set();
-// Raised when your own picture changes, so this page fetches the new one instead of reusing the old.
 let bust = 0;
 export function avatar(name, size = 32) {
     const initials = h('span', { class: 'avatar-initials', 'aria-hidden': 'true' }, initialsOf(name));
@@ -13,7 +10,6 @@ export function avatar(name, size = 32) {
         return wrap;
     const src = `/api/people/${encodeURIComponent(name)}/avatar${bust ? `?v=${bust}` : ''}`;
     const img = h('img', { alt: '', src, loading: 'lazy', decoding: 'async', width: size, height: size });
-    // In the page from the start, over the initials: a lazy image outside the document never loads.
     img.addEventListener('load', () => { initials.remove(); });
     img.addEventListener('error', () => { missing.add(name); img.remove(); });
     wrap.append(img);
@@ -27,9 +23,7 @@ export function initialsOf(name) {
     const letters = parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : (parts[0] || '?').slice(0, 2);
     return letters.toUpperCase();
 }
-/** `onChange` runs after a save or removal. */
 export function avatarEditor(name, onChange) {
-    // Every avatar of yours already on the page (the top bar included) is redrawn with the new one.
     const changed = () => {
         bust++;
         missing.delete(name);

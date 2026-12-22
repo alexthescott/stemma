@@ -1,33 +1,23 @@
-import { formDialog } from './formdialog.js';
 import { miniPlayer } from './miniplayer.js';
-import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
-import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
+import { h, clear, fmtBytes, windowBox } from './dom.js';
+import { get, urls, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
-import { openUploadDialog, claimUploadContext, collectDropped } from './upload.js';
-import { openShareDialog, openAccessDialog } from './share.js';
-import { openMergeDialog } from './merge.js';
-import { openDeleteLineDialog, openDeletedLinesDialog, openTidyDialog, canDeleteLine, lineNote } from './lines.js';
-import { graphPanel } from './graph.js';
+import { openUploadDialog, claimUploadContext } from './upload.js';
+import { collectDropped } from './uploadpick.js';
 import { openRemoveDialog } from './remove.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
 import { pushButton } from './push.js';
 import { loadFileMeta, fileMetaPanel } from './filemeta.js';
 import { fileDesktop } from './desktop.js';
 import { localFolderStatus } from './localfolders.js';
-import { stateLabel } from './folderkit.js';
-import { historyRail } from './rail.js';
-import { icon } from './icons.js';
-import { buildTree, applyAll, pendingFor, parentOf, baseName } from './editmodel.js';
+import { buildTree, applyAll, pendingFor, parentOf } from './editmodel.js';
 import { renderMarkdown } from './markdown.js';
-import { uiPref, saveUiPref } from './prefs.js';
-import { byline } from './avatar.js';
-import { errorText } from './util.js';
-import { keepProjectButton } from './offline.js';
-import { openPublicLinks } from './sharelinks.js';
 import { commentsPanel } from './comments.js';
+import { header } from './projecthead.js';
+import { historyColumn, historyScope } from './projecthistory.js';
+import { hashFor } from './projecttypes.js';
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
 const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
-/** A cover-art image next to `f`: the stored path (origin) to ask the server for, or null. */
 function findFolderCover(tr, f) {
     const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : '';
     for (const g of tr.files.values()) {
@@ -42,7 +32,6 @@ function findFolderCover(tr, f) {
     }
     return null;
 }
-/** Saved audio files in `f`'s folder (not pending ones), as the player's queue wants them. */
 function audioSiblings(tr, f, hrefFor) {
     const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : '';
     const out = [];
@@ -53,33 +42,18 @@ function audioSiblings(tr, f, hrefFor) {
     }
     return out;
 }
-export function hashFor(project, { line, snap, path } = {}) {
-    const p = new URLSearchParams();
-    if (line)
-        p.set('line', line);
-    if (snap)
-        p.set('snap', snap);
-    if (path)
-        p.set('path', path);
-    const qs = p.toString();
-    return `#/p/${encodeURIComponent(project)}${qs ? `?${qs}` : ''}`;
-}
 export async function projectView(root, name, params, me, isStale) {
-    const setUploadContext = claimUploadContext(); // before any await: the navigation this page belongs to
-    // log/tree are fetched in parallel, keyed by the URL's line; if `detail` resolves a different
-    // line (stale or invalid `line` param), the guess is discarded and refetched.
+    const setUploadContext = claimUploadContext();
     const guessLine = params.line || 'main';
     const snapParam = params.snap || '';
     const soft = (p) => p.catch(() => null);
     const guessLog = soft(get(urls.log(name, guessLine)));
     const guessTree = soft(get(urls.tree(name, snapParam || guessLine)));
-    // Used only if the path is in this version.
     const guessScopeLog = params.path ? soft(get(urls.log(name, guessLine, false, params.path))) : null;
     const metaP = loadFileMeta(name);
-    metaP.catch(() => { }); // still surfaced by Promise.all below; this only silences it if `detail` throws first
+    metaP.catch(() => { });
     const detail = await get(urls.detail(name));
     const lineNames = detail.lines.map((l) => l.name);
-    // A link to a line that is gone is an error like a bad version id, not a silent jump to main.
     if (params.line && !lineNames.includes(params.line))
         throw new ApiError(404, `not found: line "${params.line}"`);
     const line = lineNames.includes(params.line) ? params.line : (lineNames.includes('main') ? 'main' : lineNames[0]);
@@ -105,12 +79,10 @@ export async function projectView(root, name, params, me, isStale) {
     const scopeLog = scope
         ? (sameLine && guessScopeLog && await guessScopeLog) || await soft(get(urls.log(name, line, false, scope.path)))
         : null;
-    // What follows starts work for the page on screen (prefetching, the player, polling).
     if (isStale())
         return;
     const go = (next) => { location.hash = hashFor(name, { line, ...next }); };
     const onDone = (toLine) => {
-        // Go to the latest version of that line and re-render even if the URL is unchanged.
         const target = hashFor(name, { line: toLine || line });
         if (location.hash === target)
             window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -118,18 +90,14 @@ export async function projectView(root, name, params, me, isStale) {
             location.hash = target;
     };
     const canEdit = detail.access === 'editor' || detail.access === 'owner';
-    // Editors write to a line of their own, owners to the one they're on; a line copied from another
-    // node takes no writes.
     const onMirror = !!remoteOf(detail, line);
     const ownLine = (detail.access === 'editor' && line !== me && !!head) || onMirror;
     const upload = ownLine ? { line: me, createFrom: line } : { line, createFrom: null };
     const canMerge = !onMirror && (detail.access === 'owner' || (detail.access === 'editor' && line === me)) && lineNames.length > 1;
     setUploadContext(canEdit ? { project: name, ...upload, onDone } : null);
-    // Removing saves a version, so it needs a writable line at its head; erasing from history is owner-only.
     const canRemove = !snapParam && !onMirror && !!head
         && (detail.access === 'owner' || (detail.access === 'editor' && line === me));
     const removal = canRemove ? { project: name, line, canErase: detail.access === 'owner', onDone } : null;
-    // Desktop-style edits become one new version on a writable line; elsewhere files are read-only.
     let edit = null;
     let readOnlyWhy = '';
     if (!canEdit)
@@ -148,254 +116,15 @@ export async function projectView(root, name, params, me, isStale) {
         !onMirror && head ? pushButton(name, () => onDone(), line) : Promise.resolve(null),
     ];
     const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
-    // Filled in when ready: looking at a folder can be slow, and the page must not wait for it.
     const headFor = (l) => (l === line
         ? Promise.resolve(log?.snapshots?.[0])
         : get(urls.log(name, l)).then((x) => x.snapshots?.[0]).catch(() => null));
     const local = localFolderStatus(name, headFor, line);
     clear(root);
-    root.append(windowBox(`library \u25b8 ${name}`, header({ name, detail, line, lineNames, currentSnap, onDone, canEdit, me, upload, canMerge, tree: loadedTree, local, syncButtons }), 'head-win'), ...(banner ? [banner] : []), // append(null) would print the text "null"
-    h('div', { class: 'project-layout' }, h('div', { class: 'main-col' }, ...browserWindows({
-        name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path: params.path || '',
+    root.append(windowBox(`library \u25b8 ${name}`, header({ name, detail, line, lineNames, currentSnap, onDone, canEdit, me, upload, canMerge, tree: loadedTree, local, syncButtons }), 'head-win'), ...(banner ? [banner] : []), h('div', { class: 'project-layout' }, h('div', { class: 'main-col' }, ...browserWindows({
+        name, tree, line, snapParam, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path: params.path || '',
     })), historyColumn(detail, { name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror, scope: scope && scopeLog ? { ...scope, log: scopeLog } : null })));
 }
-function historyColumn(detail, c) {
-    const col = h('div', { class: 'history-col' });
-    const show = (wide, pick, remember = true) => {
-        if (remember)
-            saveUiPref('historyRail', wide ? 'wide' : 'narrow');
-        col.classList.toggle('wide', wide);
-        if (!wide) {
-            col.replaceChildren(historyRail({ project: c.name, detail, line: c.line, currentSnap: c.currentSnap, onOpen: (snap) => show(true, snap) }));
-            return;
-        }
-        const close = h('button', { type: 'button', class: 'button small rail-close', 'aria-label': 'Back to the narrow graph', title: 'narrow', onclick: () => {
-                show(false);
-                col.querySelector('.rail-open')?.focus();
-            } }, icon('narrow'));
-        col.replaceChildren(windowBox(`history \u00b7 ${c.line}`, historyWindow({ ...c, pick, close }), 'history'));
-        if (remember)
-            col.querySelector('.rail-close')?.focus({ preventScroll: true });
-    };
-    show(uiPref('historyRail', 'narrow', ['narrow', 'wide']) === 'wide', undefined, false);
-    return col;
-}
-/** The header's chips and their drawers: at most one drawer is open, and Escape closes it. */
-function chipDeck() {
-    const chips = [];
-    const drawers = [];
-    const toggle = (chip, drawer, open = drawer.hidden) => {
-        chips.forEach((c) => c.setAttribute('aria-expanded', 'false'));
-        drawers.forEach((d) => { d.hidden = true; });
-        if (open) {
-            chip.setAttribute('aria-expanded', 'true');
-            drawer.hidden = false;
-        }
-    };
-    const glance = (key, label, face, body) => {
-        const drawer = h('div', { class: `ph-drawer ph-drawer-${key}`, id: `ph-drawer-${key}`, role: 'region', 'aria-label': label, hidden: true }, body);
-        const chip = h('button', {
-            type: 'button', class: `chip chip-${key}`, 'aria-expanded': 'false', 'aria-controls': drawer.id,
-            onclick: () => toggle(chip, drawer),
-        }, face, h('span', { class: 'chip-caret', 'aria-hidden': 'true' }, '\u25be'));
-        drawer.addEventListener('keydown', (e) => { if (e.key === 'Escape') {
-            toggle(chip, drawer, false);
-            chip.focus();
-        } });
-        chips.push(chip);
-        drawers.push(drawer);
-        return chip;
-    };
-    return { glance, chips, drawers };
-}
-function lineHere(o) {
-    const { name, detail, line, me, onDone } = o;
-    const standing = detail.lines.find((l) => l.name === line);
-    const goneTo = (gone) => { if (gone === line)
-        location.hash = hashFor(name, {});
-    else
-        onDone(); };
-    return {
-        standing,
-        tidy: detail.lines.filter((l) => l.name !== line && l.merged_into && canDeleteLine(detail.access, me, l).ok),
-        removal: standing ? canDeleteLine(detail.access, me, standing) : { ok: false, why: '' },
-        deleteHere: () => { if (standing)
-            openDeleteLineDialog({ project: name, line: standing, onDone: goneTo }); },
-    };
-}
-/** Hidden until this computer keeps a copy of the project or may sync it. */
-function syncGlance(glance, o) {
-    const syncMark = h('span', { class: 'chip-mark', 'aria-hidden': 'true' });
-    const syncText = h('span', null, 'sync');
-    const copies = h('div', { class: 'copies-slot' });
-    const syncActions = h('div', { class: 'row wrap ph-drawer-actions' });
-    const syncChip = glance('sync', 'sync', [syncMark, icon('sync'), syncText], [copies, syncActions]);
-    syncChip.hidden = true;
-    o.local.then(({ rows, state }) => {
-        if (!rows.length)
-            return;
-        copies.append(...rows);
-        syncChip.hidden = false;
-        if (!state)
-            return;
-        syncText.textContent = state === 'not_kept' ? 'not on this computer' : stateLabel(state);
-        syncMark.classList.add(state === 'synced' ? 'ok' : state === 'diverged' ? 'diverged' : state === 'not_kept' ? 'none' : 'warn');
-        syncChip.classList.toggle('attention', state !== 'synced' && state !== 'not_kept');
-    }).catch(() => { });
-    for (const b of o.syncButtons)
-        b.then((el) => { if (el) {
-            syncActions.append(el);
-            syncChip.hidden = false;
-        } }).catch(() => { });
-}
-function lineGlance(glance, o, here) {
-    const { name, detail, line, currentSnap, onDone, canEdit, me, canMerge } = o;
-    const { standing, tidy, removal, deleteHere } = here;
-    const option = (l) => h('option', { value: l.name, selected: l.name === line }, lineNote(l) ? `${l.name} \u00b7 ${lineNote(l)}` : l.name);
-    const rest = detail.lines.filter((l) => !tidy.includes(l));
-    const picker = h('select', {
-        'aria-label': 'Line',
-        onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
-    }, rest.map(option), tidy.length ? h('optgroup', { label: 'merged, safe to delete' }, tidy.map(option)) : null);
-    const others = detail.lines.length - 1;
-    const lineChip = glance('line', 'lines', [
-        icon('line'), h('span', { class: 'chip-name' }, line),
-        others > 0 && h('span', { class: 'muted' }, `+${others}`),
-        standing?.merged_into && h('span', { class: 'muted' }, '\u00b7 merged'),
-    ], [
-        h('div', { class: 'ph-which' }, h('label', { class: 'picker' }, 'line ', picker), standing?.merged_into && h('span', { class: 'badge line-note', title: 'everything on this line is also in the other line' }, `merged into ${standing.merged_into}`), canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026')),
-        h('div', { class: 'row wrap ph-drawer-actions' }, canMerge && h('button', { class: 'button', type: 'button', onclick: () => openMergeDialog({
-                project: name, into: line, lines: o.lineNames, onDone,
-                deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
-            }) }, 'merge\u2026'), canEdit && currentSnap && h('button', { class: 'button', type: 'button', onclick: () => forkDialog(name, currentSnap) }, 'fork from this version')),
-    ]);
-    if (standing?.merged_into)
-        lineChip.classList.add('attention');
-}
-function accessGlance(glance, o) {
-    const { name, detail, me } = o;
-    const people = detail.member_count ?? (detail.owners || []).length;
-    const accessChip = glance('access', 'who can see this', [
-        icon('lock'), icon('people'), h('span', null, String(Math.max(people, 1))),
-        detail.access === 'viewer' && h('span', { class: 'muted' }, 'view only'),
-    ], [
-        h('p', null, ownersText(detail)),
-        h('div', { class: 'row wrap ph-drawer-actions' }, h('button', { class: 'button access-chip', type: 'button', onclick: () => openAccessDialog(name, me, { canManage: detail.access === 'owner' }) }, 'who can access'), detail.access === 'owner' && h('button', { class: 'button', type: 'button', onclick: () => openShareDialog(name, me) }, 'share')),
-    ]);
-    accessChip.setAttribute('aria-label', `${ownersText(detail)}${detail.access === 'viewer' ? ', view only' : ''}`);
-}
-function sizeGlance(glance, tree) {
-    if (!tree?.entries.length)
-        return;
-    const total = tree.entries.reduce((n, e) => n + e.size, 0);
-    const parts = sizeParts(tree);
-    glance('size', 'what takes up space', [icon('drive'), h('span', null, fmtBytes(total))], [
-        h('p', { class: 'muted' }, `${tree.entries.length} file${tree.entries.length === 1 ? '' : 's'} \u00b7 ${fmtBytes(total)} in this version`),
-        h('div', { class: 'size-bar', 'aria-hidden': 'true' }, parts.map((p, i) => h('span', { class: `size-seg s${i}`, style: { flexGrow: String(p.bytes) } }))),
-        h('ul', { class: 'plain size-legend' }, parts.map((p, i) => h('li', null, h('span', { class: `size-sw s${i}`, 'aria-hidden': 'true' }), p.name, ' ', h('span', { class: 'muted' }, fmtBytes(p.bytes))))),
-    ]);
-}
-function projectMenu(o, here) {
-    const { name, detail, line, currentSnap, onDone, canEdit, me } = o;
-    const { standing, tidy, removal, deleteHere } = here;
-    return moreMenu([
-        currentSnap && { label: 'download version as .zip', href: urls.zip(name, currentSnap) },
-        canEdit && standing && line !== 'main' && !standing.remote && (removal.ok
-            ? { label: 'delete this line\u2026', onclick: deleteHere }
-            : { label: `delete this line (${removal.why})`, disabled: true }),
-        tidy.length > 1 && { label: `tidy up merged lines (${tidy.length})\u2026`, onclick: () => openTidyDialog({ project: name, lines: tidy, onDone: () => onDone() }) },
-        (detail.deleted_lines || 0) > 0 && canEdit && { label: `deleted lines (${detail.deleted_lines})\u2026`, onclick: () => openDeletedLinesDialog({ project: name, onDone: () => onDone() }) },
-        canEdit && { label: detail.cover ? 'change cover photo\u2026' : 'set cover photo\u2026', onclick: () => pickCover(name, onDone) },
-        canEdit && detail.cover && { label: 'remove cover photo', onclick: async () => { try {
-                await del(urls.cover(name));
-                onDone();
-            }
-            catch (err) {
-                alert(errorText(err));
-            } } },
-        detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
-        canEdit && { label: 'public link\u2026', onclick: () => { void openPublicLinks(name); } },
-        detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
-        detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
-    ]);
-}
-function header(o) {
-    const { name, onDone, canEdit, upload } = o;
-    const here = lineHere(o);
-    const { glance, chips, drawers } = chipDeck();
-    syncGlance(glance, o);
-    lineGlance(glance, o, here);
-    accessGlance(glance, o);
-    sizeGlance(glance, o.tree);
-    const bar = h('div', { class: 'ph-bar' }, h('div', { class: 'ph-title' }, h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ', h('h1', { class: 'inline' }, name)), h('div', { class: 'ph-chips', role: 'group', 'aria-label': 'Project at a glance' }, chips), h('div', { class: 'ph-actions' }, canEdit && h('button', { class: 'button primary', type: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, icon('upload'), 'upload'), o.tree && keepProjectButton(name, o.tree), projectMenu(o, here)));
-    return h('div', { class: 'proj-head' }, bar, drawers);
-}
-/** The top-level folders and files of a version by size, largest first; the rest summed as "other". */
-function sizeParts(tree) {
-    const by = new Map();
-    for (const e of tree.entries) {
-        const top = e.path.includes('/') ? `${e.path.slice(0, e.path.indexOf('/'))}/` : e.path;
-        by.set(top, (by.get(top) || 0) + e.size);
-    }
-    const all = [...by].map(([name, bytes]) => ({ name, bytes })).sort((a, b) => b.bytes - a.bytes);
-    if (all.length <= 6)
-        return all;
-    return [...all.slice(0, 5), { name: `${all.length - 5} more`, bytes: all.slice(5).reduce((n, p) => n + p.bytes, 0) }];
-}
-function ownersText(detail) {
-    const owners = detail.owners || [];
-    const text = owners.length ? `owned by ${owners.join(', ')}` : 'no owner';
-    return `private · ${text}`;
-}
-// Any photo works; the server turns it into the same 1-bit dithered plate the built-in covers use.
-function pickCover(name, onDone) {
-    const input = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
-            const file = input.files[0];
-            input.remove();
-            if (!file)
-                return;
-            try {
-                await sendFile('PUT', urls.cover(name), file);
-                onDone();
-            }
-            catch (err) {
-                alert(errorText(err));
-            }
-        } });
-    document.body.append(input);
-    input.click();
-}
-// Items passed as false are dropped; with none left there is no menu.
-function moreMenu(items) {
-    items = items.filter(Boolean);
-    if (!items.length)
-        return null;
-    const menu = h('details', { class: 'menu' }, h('summary', { class: 'button icon-only more-button', 'aria-label': 'more', title: 'more' }, icon('more')));
-    const close = () => menu.removeAttribute('open');
-    const list = h('div', { class: 'menu-list' });
-    items.forEach((it, i) => {
-        const cls = `menu-item${it.danger ? ' danger' : ''}${it.danger && i ? ' sep' : ''}`;
-        list.append(it.href
-            ? h('a', { class: cls, href: it.href, download: '', onclick: close }, it.label)
-            : h('button', { class: cls, type: 'button', disabled: !!it.disabled, onclick: () => { close(); it.onclick?.(); } }, it.label));
-    });
-    menu.append(list);
-    menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') {
-        close();
-        menu.querySelector('summary').focus();
-    } });
-    // Listening only while open, so a re-rendered page doesn't leave a listener per render behind.
-    const outside = (e) => { if (!menu.isConnected || !menu.contains(e.target))
-        close(); };
-    menu.addEventListener('toggle', () => {
-        if (menu.open)
-            document.addEventListener('click', outside);
-        else
-            document.removeEventListener('click', outside);
-    });
-    return menu;
-}
-// A file that exists only in the pending changes (new, or edited and not saved yet).
 function pendingTextView(container, f) {
     const name = f.path.split('/').pop();
     const isMd = /\.(md|markdown)$/i.test(name);
@@ -409,18 +138,19 @@ function pendingConvertedView(container, f) {
     container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(f.size)} · converted, not saved yet`)), h('div', { class: 'viewer-body' }, miniPlayer(src, name)));
 }
 function browserWindows(c) {
-    const { name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path } = c;
+    const { name, tree, line, snapParam, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path } = c;
     if (!tree)
         return [windowBox('files', h('div', { class: 'empty' }, h('p', null, 'no versions yet.'), h('p', { class: 'muted' }, canEdit ? 'drop a folder, files or a .zip anywhere on this page, or use "upload new version". from a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'nothing has been saved to this project yet.')))];
     const base = buildTree(tree.entries, tree.dirs || []);
     const baseDirs = base.allDirs();
-    // Pending changes belong to one version of one line; a newer version means starting fresh.
     const pending = pendingFor(`${name}\u0000${edit ? edit.line : line}\u0000${tree.snapshot}`);
     let staged = base;
+    let dropped = '';
     try {
         staged = applyAll(base, pending.ops);
     }
-    catch {
+    catch (e) {
+        dropped = `your ${pending.ops.length === 1 ? 'unsaved change' : `${pending.ops.length} unsaved changes`} no longer fit this version and were discarded: ${e.message}`;
         pending.set([]);
     }
     const file = staged.files.get(path);
@@ -484,6 +214,8 @@ function browserWindows(c) {
         },
     });
     const out = [];
+    if (dropped)
+        out.push(h('p', { class: 'error', role: 'alert' }, dropped));
     if (snapParam)
         out.push(h('p', { class: 'badge note' }, `viewing snapshot ${tree.snapshot.slice(0, 8)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
     if (!tree.snapshot)
@@ -496,153 +228,4 @@ function browserWindows(c) {
     }
     wins.push(windowBox(`files · ${line}${snapParam ? ` @ ${tree.snapshot.slice(0, 8)}` : ''}`, out, 'files-win'));
     return wins;
-}
-const AUTO_PREFIX = 'auto: ';
-// Own and paired nodes' versions need no warning; an unpaired key is shown plainly; unsigned
-// versions are flagged only on copied lines (older local versions are unsigned too).
-function sigBadge(sig, onMirror) {
-    if (!sig)
-        return null;
-    if (sig.state === 'peer')
-        return h('span', { class: 'badge', title: 'signed by a node you have paired with' }, `signed by ${sig.peer}`);
-    if (sig.state === 'unknown_key')
-        return h('span', { class: 'badge warn', title: 'signed by a key you have not paired with' }, `unknown signer ${sig.fingerprint}`);
-    if (sig.state === 'unsigned' && onMirror)
-        return h('span', { class: 'badge warn', title: 'nobody vouches for this version' }, 'unsigned');
-    return null;
-}
-/** What the history narrows to: the file open, or the folder being browsed, if `path` is either in `tree`. */
-function historyScope(tree, path) {
-    if (!tree || !path)
-        return null;
-    if (tree.entries.some((e) => e.path === path))
-        return { path, isDir: false };
-    const isDir = (tree.dirs || []).includes(path) || tree.entries.some((e) => e.path.startsWith(`${path}/`));
-    return isDir ? { path, isDir: true } : null;
-}
-function historyWindow(c) {
-    // A version picked on the rail may be on any line: show it in the graph of every version.
-    let mode = c.pick ? 'graph' : uiPref('historyView', 'list', ['list', 'graph']);
-    const body = h('div');
-    const buttons = {};
-    const scope = c.scope;
-    let scoped = !!scope && !c.pick;
-    const scopeRow = () => {
-        if (!scope)
-            return [];
-        const pick = (only, label) => h('button', {
-            type: 'button', class: 'button small', 'aria-pressed': String(scoped === only),
-            onclick: () => { scoped = only; show(mode); },
-        }, label);
-        const what = scope.isDir ? `changes in ${baseName(scope.path)}/` : `changes to ${baseName(scope.path)}`;
-        return [h('div', { class: 'view-toggle history-scope', role: 'group', 'aria-label': 'Which versions' }, pick(true, what), pick(false, 'every version'))];
-    };
-    const listPanel = () => {
-        // "forked here" asks whether a version's parent is on this line, not in the filtered list.
-        const onLine = new Set(c.log.snapshots.map((s) => s.id));
-        if (!scope || !scoped)
-            return historyPanel(c.name, c.log.snapshots, onLine, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
-        if (!scope.log.snapshots.length) {
-            return [h('p', { class: 'muted' }, `no version on this line changed this ${scope.isDir ? 'folder' : 'file'}; it came from the version the line was forked from.`)];
-        }
-        return historyPanel(c.name, scope.log.snapshots, onLine, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
-    };
-    const show = (m) => {
-        mode = m;
-        saveUiPref('historyView', m);
-        for (const [k, b] of Object.entries(buttons))
-            b.setAttribute('aria-pressed', String(k === m));
-        body.replaceChildren(...scopeRow(), ...(m === 'graph'
-            ? [graphPanel({ project: c.name, line: c.line, path: scope && scoped ? scope.path : undefined, headsAt: c.headsAt, currentSnap: c.currentSnap, snapParam: c.snapParam, go: c.go, pick: c.pick })]
-            : listPanel()));
-    };
-    const tab = (key, label) => (buttons[key] = h('button', { type: 'button', class: 'button small', onclick: () => show(key) }, label));
-    const toggle = h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'History view' }, tab('list', 'list'), tab('graph', 'graph'));
-    show(mode);
-    return [h('div', { class: 'history-top' }, toggle, c.close), body];
-}
-function historyPanel(name, snapshots, onLine, headsAt, currentSnap, snapParam, go, canEdit, onMirror) {
-    const list = h('ol', { class: 'history-list' });
-    if (!snapshots.length)
-        return [h('p', { class: 'muted' }, 'nothing here yet.')];
-    const item = (s) => {
-        const lines = headsAt.get(s.id) || [];
-        const isCurrent = s.id === currentSnap;
-        return h('li', { class: `snap${isCurrent ? ' current' : ''}`, 'data-snap': s.id }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'snap-body' }, h('div', { class: 'snap-msg' }, s.message || '(no message)'), h('div', { class: 'muted snap-by' }, byline(s.author, 18), ` \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))), h('div', { class: 'badges' }, lines.map((l) => h('span', { class: 'badge line' }, l)), sigBadge(s.signature, onMirror), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), s.parents.length === 1 && !onLine.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')), h('div', { class: 'snap-actions' }, h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'), canEdit && h('button', { class: 'button small', onclick: () => forkDialog(name, s.id) }, 'fork from this version'))));
-    };
-    // Fold runs of `stemma watch` versions; a line's head always stays visible.
-    const foldable = (s) => (s.message || '').startsWith(AUTO_PREFIX) && !(headsAt.get(s.id) || []).length;
-    for (let i = 0; i < snapshots.length;) {
-        let j = i;
-        while (j < snapshots.length && foldable(snapshots[j]))
-            j++;
-        if (j - i >= 2) {
-            const run = snapshots.slice(i, j);
-            const open = run.some((s) => s.id === currentSnap);
-            const inner = h('ol', { class: 'history-list folded' }, run.map(item));
-            list.append(h('li', { class: 'snap-fold' }, h('details', open ? { open: '' } : null, h('summary', null, `${run.length} automatic versions`), inner)));
-            i = j;
-        }
-        else {
-            list.append(item(snapshots[i]));
-            i++;
-        }
-    }
-    return [list];
-}
-// Hides the project and makes it read-only; nothing is removed.
-function archiveDialog(name) {
-    formDialog({
-        title: `archive \u201C${name}\u201D?`, ok: 'archive project',
-        body: [
-            h('p', null, 'it disappears from the project list and becomes read-only (no uploads or syncing) for everyone. all of its history and files are kept on this node.'),
-            h('p', { class: 'muted' }, 'folders on your computers that are linked to it are not touched. you can restore it from \u201CArchived\u201D on the project list at any time.')
-        ],
-        submit: async (close) => {
-            await post(urls.archive(name));
-            close();
-            location.hash = '#/';
-        },
-    });
-}
-// Removes the project from this node's history and frees its files; the name must be typed back
-// (the server checks it too).
-export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'; }) {
-    const input = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Project name', placeholder: name });
-    const d = formDialog({
-        title: `delete \u201C${name}\u201D permanently?`, ok: 'delete permanently', okClass: 'button danger solid', focus: input,
-        canSubmit: () => input.value === name,
-        body: [
-            h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'),
-            h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. folders on your computers that were synced to it are not touched.'),
-            h('label', null, `type \u201C${name}\u201D to confirm`, input)
-        ],
-        submit: async (close) => {
-            await del(deleteProjectUrl(name));
-            close();
-            onDone();
-        },
-    });
-    input.addEventListener('input', d.refresh);
-}
-function forkDialog(project, snapshotId) {
-    const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: 'new line name' });
-    formDialog({
-        title: `new line from ${shortId(snapshotId)}`, ok: 'new line', focus: nameInput,
-        body: [
-            h('p', { class: 'muted' }, 'a line is a named branch of this project. nothing is copied: it shares all data with the others.'),
-            h('label', null, 'name', nameInput)
-        ],
-        submit: async (close) => {
-            const line = nameInput.value.trim();
-            await post(urls.forkLine(project), { from: snapshotId, line });
-            close();
-            // Compared before assigning (after, it is always equal, and a reload stops playback and uploads).
-            const target = hashFor(project, { line });
-            if (location.hash === target)
-                window.dispatchEvent(new HashChangeEvent('hashchange'));
-            else
-                location.hash = target;
-        },
-    });
 }

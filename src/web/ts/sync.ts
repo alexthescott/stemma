@@ -1,13 +1,13 @@
 import { machineAdmin } from './instance.js';
-import { h, clear, windowBox, fmtDate, plural } from './dom.js';
-import { get, lastSeen } from './api.js';
-import { getNodes, nodeUrls } from './jobs.js';
+import { h, windowBox, fmtDate, plural } from './dom.js';
+import { get } from './api.js';
+import { getNodes } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { openMergeDialog } from './merge.js';
 import type { Kid } from './dom.js';
-import type { LineCopy, NodesOverview, Project, ProjectLog, Role, Snapshot } from './model.js';
-import { enc, errorText } from './util.js';
+import type { LineCopy, NodesOverview, Project, Role, Snapshot } from './model.js';
+import { errorText } from './util.js';
 
 type Refresh = () => void;
 export interface StateInfo { label: string; help: string; action: 'pull' | 'push' | 'merge' | null }

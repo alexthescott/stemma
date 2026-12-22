@@ -4,7 +4,6 @@ import { closeMenu } from './contextmenu.js';
 import { describeOp } from './editmodel.js';
 import { KEYS } from './deskutil.js';
 import { errorText } from './util.js';
-/** Empty when nothing is pending. */
 export function drawPendingBar(box, { pending, project, edit }) {
     clear(box);
     const ops = pending.ops;

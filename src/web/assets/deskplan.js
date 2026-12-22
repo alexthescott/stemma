@@ -1,14 +1,10 @@
 import { byName, fmtDay } from './dom.js';
-// Pure functions over editmodel.ts, tested with Node (tests/ui/deskplan.test.mjs); desktop.ts owns
-// the elements and the state and calls these.
 import { listDir, uniqueName, parentOf, baseName, join, within, } from './editmodel.js';
 import { kindLabel } from './deskutil.js';
 export const SORT_KEYS = ['name', 'kind', 'items', 'size', 'added', 'changed', 'by', 'plays'];
 export const COLUMN_KEYS = ['kind', 'items', 'size', 'added', 'changed', 'by', 'plays'];
 export const DEFAULT_COLUMNS = ['kind', 'items', 'size', 'changed'];
-/** Columns that need the version's history (`/dates`). */
 export const DATED = new Set(['added', 'changed', 'by']);
-/** The shown columns from the stored setting, in drawing order; the default when unset or bad. */
 export function parseColumns(stored) {
     if (stored == null)
         return DEFAULT_COLUMNS;
@@ -17,7 +13,6 @@ export function parseColumns(stored) {
         return DEFAULT_COLUMNS;
     return COLUMN_KEYS.filter((c) => shown.includes(c));
 }
-// Biggest, newest and most played first; unknown values last.
 const most = (pick) => (a, b) => ((pick(b) ?? -1) - (pick(a) ?? -1)) || byName(a.name, b.name);
 const SORTS = {
     name: (a, b) => byName(a.name, b.name),
@@ -30,7 +25,6 @@ const SORTS = {
     plays: most((i) => i.plays),
 };
 const dirsFirst = (a, b) => (a.isDir === b.isDir ? 0 : (a.isDir ? -1 : 1));
-/** How a file differs from the saved version: 'new', 'edited', 'moved', or '' when untouched. */
 function fileState(f) {
     if (f.edited)
         return f.origin ? 'edited' : 'new';
@@ -38,19 +32,16 @@ function fileState(f) {
         return 'new';
     return f.origin !== f.path ? 'moved' : '';
 }
-/** A file's dates and plays, when it holds saved content. */
 function fileFacts(f, info) {
     const saved = !f.edited && f.origin ? info.dates?.get(f.origin) : undefined;
     const plays = f.file_hash && info.plays ? info.plays(f.file_hash) : undefined;
     return { added: saved?.added, changed: saved?.changed, by: saved?.by, plays };
 }
-/** Folders first, then by `sort`. */
 export function buildListing(staged, dir, baseDirs, sort, info = {}) {
     const { dirs, files } = listDir(staged, dir, baseDirs);
     const folders = new Map(dirs.map((d) => [d.name, {
             path: d.path, name: d.name, isDir: true, size: d.size, count: d.count, state: d.state,
         }]));
-    // A folder's dates and plays sum up the files anywhere inside it.
     const prefix = dir ? `${dir}/` : '';
     for (const [k, f] of staged.files) {
         if (!k.startsWith(prefix))
@@ -80,8 +71,6 @@ export function buildListing(staged, dir, baseDirs, sort, info = {}) {
     const byChosenSort = SORTS[sort];
     return items.sort((a, b) => dirsFirst(a, b) || byChosenSort(a, b));
 }
-/** Plays one change per path over a trial copy of `staged`, so each sees the ones before it.
-  *  `opFor` returns null to skip a path or throws to refuse; the first refusal becomes `{ error }`. */
 export function planSequence(staged, paths, opFor) {
     const ops = [];
     const trial = staged.clone();
@@ -120,7 +109,6 @@ export function planDuplicate(staged, paths) {
         to: join(parentOf(from), uniqueName(trial, parentOf(from), baseName(from), ' copy')),
     }));
 }
-/** Moves each path into `dir`, keeping its name; paths already there are left alone. */
 export function planMove(staged, paths, dir) {
     return planSequence(staged, paths, (_trial, from) => {
         if (parentOf(from) === dir)
@@ -130,14 +118,11 @@ export function planMove(staged, paths, dir) {
         return { op: 'move', from, to: join(dir, baseName(from)) };
     });
 }
-/** The paths from `anchor` to `target` in display order, whichever comes first. */
 export function rangeBetween(items, anchor, target) {
     const a = items.findIndex((i) => i.path === anchor);
     const b = items.findIndex((i) => i.path === target);
     return items.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.path);
 }
-/** An item index not yet clamped to the list, or null for any other key. `at` is -1 for none;
-  *  `columns()` is asked only when a vertical arrow needs it. */
 export function navIndex(key, { at, view, count, columns }) {
     const from = (step) => (at < 0 ? 0 : at + step);
     switch (key) {
@@ -150,12 +135,10 @@ export function navIndex(key, { at, view, count, columns }) {
         default: return null;
     }
 }
-/** Letters typed to jump to a name pile up until `gapMs` passes without one. */
 export function typedSoFar(previous, previousAt, key, now, gapMs = 700) {
     const letter = key.toLowerCase();
     return now - previousAt > gapMs ? letter : previous + letter;
 }
-/** "4 h ago" within the week, then the day as everywhere else (`fmtDay`). Local time. */
 export function shortWhen(ts, now = Date.now() / 1000) {
     if (ts == null)
         return '–';

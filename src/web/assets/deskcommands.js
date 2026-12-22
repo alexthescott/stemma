@@ -1,5 +1,3 @@
-// Each command stages a change (nothing reaches the store until "save version"), so they all go
-// through `d.stage`.
 import { h, plural } from './dom.js';
 import { getText, urls } from './api.js';
 import { clipboard } from './deskstate.js';
@@ -58,7 +56,6 @@ export function makeCommands(d) {
         paintSelection();
         flash(`${plural(paths.length, 'item')} ${mode === 'cut' ? 'cut' : 'copied'}. open a folder and paste.`);
     }
-    /** Selects what `plan` made; says why when it can't. */
     function stagePlan(plan, { emptyText, after }) {
         if (plan.error)
             return flash(plan.error, true);
@@ -196,7 +193,6 @@ export function makeCommands(d) {
     const openInfo = (paths) => showInfo({ staged: d.staged, ref: ctx.ref, meta: ctx.meta, itemOf }, paths);
     function download(path) {
         const f = d.staged.files.get(path);
-        // A folder downloads as a zip of what the saved version holds under that name.
         const href = f ? (f.origin ? urls.file(project, ctx.ref, f.origin, true) : '') : (d.staged.isDir(path) ? urls.zip(project, ctx.ref, path) : '');
         if (!href)
             return;
@@ -205,7 +201,6 @@ export function makeCommands(d) {
         a.click();
         a.remove();
     }
-    /** Lands next to the original, under a name not yet taken when the person adds it. */
     function convert(it, format) {
         if (!it.origin)
             return;

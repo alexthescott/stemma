@@ -66,6 +66,10 @@ async function send(method: string, url: string, opts: RequestInit): Promise<Res
   }
 }
 
+/** 502, 504 and 520-530 come from a proxy or tunnel in front of a node that does not answer it. */
+export const nodeIsAway = (res: Response) => [502, 503, 504].includes(res.status) || (res.status >= 520 && res.status <= 530)
+  || !!res.headers.get('x-stemma-offline');
+
 async function request<T = unknown>(method: string, url: string, body?: unknown, retried = false): Promise<T> {
   const opts: RequestInit & { headers: Record<string, string> } = { method, headers: {}, credentials: 'same-origin' };
   if (body !== undefined) {
@@ -75,7 +79,7 @@ async function request<T = unknown>(method: string, url: string, body?: unknown,
   if (method !== 'GET') Object.assign(opts.headers, changeHeaders());
   const res = await send(method, url, opts);
   // This computer's own server says when the node it uses cannot be reached (see app.js's banner).
-  if (res.status === 503 || res.headers.get('x-stemma-offline')) {
+  if (nodeIsAway(res)) {
     const drive = !!res.headers.get('x-stemma-drive-missing');
     window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true, drive } }));
   } else if (res.ok && url.startsWith('/api/')) {
@@ -102,20 +106,7 @@ async function request<T = unknown>(method: string, url: string, body?: unknown,
   return res.json();
 }
 
-// The last answer this page got for each GET. A tab switch paints from it at once while the fresh
-// answer is on its way; sign-out forgets it (see app.ts).
-const seen = new Map<string, { body: unknown; asked: number }>();
-let asked = 0;
-export const lastSeen = <T = unknown>(url: string): T | undefined => seen.get(url)?.body as T | undefined;
-export function forgetSeen() { seen.clear(); }
-
-export const get = async <T = unknown>(url: string): Promise<T> => {
-  const n = ++asked;
-  const body = await request<T>('GET', url);
-  // A slow answer to an older request must not replace a newer one that came back first.
-  if ((seen.get(url)?.asked ?? 0) < n) seen.set(url, { body, asked: n });
-  return body;
-};
+export const get = <T = unknown>(url: string): Promise<T> => request<T>('GET', url);
 
 /** A read of something that is not an API answer (a file, a preview, a HEAD probe): same origin,
  * and the caller looks at the status itself. */

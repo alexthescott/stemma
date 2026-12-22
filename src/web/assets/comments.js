@@ -1,6 +1,3 @@
-// Timestamped comments on a track: marks on the waveform and a list under the player, sorted by
-// time. A comment belongs to the file content it was written on, so an older version in history
-// shows its own and the current one only its own (they are file notes with a place).
 import { h, fmtDuration } from './dom.js';
 import { audio } from './player.js';
 import { byline } from './avatar.js';
@@ -13,8 +10,8 @@ export function commentsPanel(meta, hash) {
     const { max_note_chars: maxChars, is_owner: isOwner } = meta.data;
     const error = h('p', { class: 'error', role: 'alert' });
     const list = h('ol', { class: 'comment-list' });
-    let at = null; // where the comment being written goes, in ms
-    let replyTo = null; // the comment being answered
+    let at = null;
+    let replyTo = null;
     const attempt = async (btn, fn) => {
         error.textContent = '';
         if (btn)
@@ -37,7 +34,6 @@ export function commentsPanel(meta, hash) {
     const post = h('button', { type: 'submit', class: 'button small primary' }, 'comment');
     const form = h('form', { class: 'note-form comment-form' }, text, h('div', { class: 'row end' }, where, post));
     const aim = (ms) => { at = Math.round(ms); where.textContent = `at ${fmtAt(at)}`; };
-    // The moment is taken when you start writing, not when you press the button.
     text.addEventListener('focus', () => { if (at == null)
         aim(audio.currentTime * 1000); });
     const mark = h('button', { type: 'button', class: 'button small', onclick: () => { aim(audio.currentTime * 1000); text.focus(); } }, 'comment here');
@@ -83,7 +79,6 @@ export function commentsPanel(meta, hash) {
         }));
         if (!tops.length)
             list.append(h('li', { class: 'muted empty-note' }, 'no comments on this track yet.'));
-        // Marks on the waveform: tapping one scrolls to its comment.
         find()?.setMarks?.(tops.map((n) => ({ id: n.id, atMs: n.at_ms, label: `${n.author} at ${fmtAt(n.at_ms)}: ${n.text.slice(0, 60)}` })), (id) => {
             const li = list.querySelector(`[data-id="${id}"]`);
             const top = tops.find((n) => n.id === id);
@@ -97,8 +92,6 @@ export function commentsPanel(meta, hash) {
     draw();
     meta.watch(panel, (changed) => { if (changed === hash)
         draw(); });
-    // The player arrives after this panel (its waveform is fetched): draw the marks when it is ready,
-    // and let a long press on the waveform start a comment there.
     const ready = (e) => {
         if (!panel.isConnected) {
             document.removeEventListener('stemma-wave-ready', ready);

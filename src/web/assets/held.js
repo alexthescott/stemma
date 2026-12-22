@@ -2,11 +2,10 @@ import { afterPull, pullProject } from './jobs.js';
 import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openPushDialog } from './push.js';
-import { errorText, poll } from './util.js';
+import { errorText } from './util.js';
 const WORDS = {
     in_sync: 'in step', fast_forward: 'behind', ahead: 'ahead', diverged: 'diverged', new: 'new line',
 };
-/** One summary for a node: the worst state of its lines, in words. */
 export function stateWords(n) {
     if (!n.has_copy)
         return n.may_read || n.may_push ? 'no copy here yet' : 'not shared';
@@ -22,7 +21,6 @@ const removalText = (r) => {
             : `removed the line “${r.line}”`;
     return what;
 };
-/** The row, or null when no other node has anything to do with the project and you cannot grant. */
 export async function heldRow(project, onDone) {
     let info;
     try {
@@ -48,7 +46,7 @@ export async function heldRow(project, onDone) {
             fail(err);
         }
     };
-    const pull = (n) => {
+    const pull = () => {
         const note = h('span', { class: 'muted', role: 'status' });
         const btn = h('button', { type: 'button', class: 'button small', onclick: async () => {
                 btn.disabled = true;
@@ -63,7 +61,7 @@ export async function heldRow(project, onDone) {
             } }, 'pull');
         return h('span', { class: 'row' }, btn, note);
     };
-    const keepAsLine = (n, r) => h('button', { type: 'button', class: 'button small', onclick: async () => {
+    const keepAsLine = (r) => h('button', { type: 'button', class: 'button small', onclick: async () => {
             error.textContent = '';
             try {
                 await post(urls.forkLine(project), { from: r.old_head, line: `${r.line || 'removed'}-kept` });
@@ -80,7 +78,7 @@ export async function heldRow(project, onDone) {
         const ahead = n.lines.some((l) => l.state === 'ahead');
         const actions = [];
         if (behind && info.you !== 'viewer')
-            actions.push(pull(n));
+            actions.push(pull());
         if (ahead && n.may_push && info.you !== 'viewer') {
             actions.push(h('button', { type: 'button', class: 'button small', onclick: () => openPushDialog({ project, peer: n.name, onDone: () => onDone() }) }, 'push'));
         }
@@ -88,7 +86,7 @@ export async function heldRow(project, onDone) {
             title: n.cloning_allowed ? '' : 'cloning is off for this node: its admin has to turn it on first',
             onchange: (e) => grant(n, { read: e.target.checked }) }), 'may read'), h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: n.may_push,
             onchange: (e) => grant(n, { push: e.target.checked }) }), 'may push')) : null;
-        const removals = n.removals.map((r) => h('li', { class: 'held-removal' }, h('span', { class: 'badge', 'data-removal': r.kind }, 'removed'), ` ${n.name} ${removalText(r)}. nothing was deleted here.`, owner ? h('span', { class: 'row wrap' }, r.old_head && r.line && r.kind !== 'unshared' ? keepAsLine(n, r) : null, h('button', { type: 'button', class: 'button small', onclick: async () => {
+        const removals = n.removals.map((r) => h('li', { class: 'held-removal' }, h('span', { class: 'badge', 'data-removal': r.kind }, 'removed'), ` ${n.name} ${removalText(r)}. nothing was deleted here.`, owner ? h('span', { class: 'row wrap' }, r.old_head && r.line && r.kind !== 'unshared' ? keepAsLine(r) : null, h('button', { type: 'button', class: 'button small', onclick: async () => {
                 error.textContent = '';
                 try {
                     await post(urls.dismissRemoval(project, r.id), {});

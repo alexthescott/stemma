@@ -1,6 +1,6 @@
 // The owner's side of public share links (docs/decisions/2026-12-19-share-links.md): turn them on,
 // make one, revoke one. The address is shown once, when it is made: only its hash is kept.
-import { h, clear, whenClosed, fmtDate } from './dom.js';
+import { h, clear, openDialog, fmtDate } from './dom.js';
 import { get, post, del } from './api.js';
 import { errorText } from './util.js';
 
@@ -17,9 +17,7 @@ export async function openPublicLinks(project: string, path?: string) {
     h('h2', null, path ? `public link: ${path.split('/').pop()}` : `public link: ${project}`),
     body, error,
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
 
   const fail = (e: unknown) => { error.textContent = errorText(e); };
   async function render(fresh?: string) {

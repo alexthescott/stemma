@@ -8,9 +8,15 @@
     "rootDir": "src/web/ts",
     "outDir": "src/web/assets",
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": false,
+    "removeComments": true,
     "newLine": "lf"
   },
   "include": ["src/web/ts/**/*.ts"]

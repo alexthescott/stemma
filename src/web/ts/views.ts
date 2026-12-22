@@ -1,7 +1,9 @@
 import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash } from './dom.js';
 import { get, post, login, urls } from './api.js';
-import { hashFor, deleteDialog } from './project.js';
-import { openUploadDialog, claimUploadContext, collectPicked } from './upload.js';
+import { deleteDialog } from './projectdialogs.js';
+import { hashFor } from './projecttypes.js';
+import { collectPicked } from './uploadpick.js';
+import { openUploadDialog, claimUploadContext } from './upload.js';
 import { localLook, followsFrom, followLine } from './localfolders.js';
 import { summarize } from './syncsummary.js';
 import { knownNames, rememberName } from './knownnames.js';
@@ -10,7 +12,7 @@ import { homeButtons } from './vouch.js';
 import type { ArchivedProject, ArrivingProject, PasskeyAvailable, Project, ProjectFolder, SignedIn } from './model.js';
 import { plateParams, plateUrl } from './chladni.js';
 import { folderHead, folderTile, moveButton, newFolderDialog, openMoveMenu } from './projectfolders.js';
-import type { UploadItem } from './upload.js';
+import type { UploadItem } from './uploadpick.js';
 import { errorText, pollUntil } from './util.js';
 import { formDialog } from './formdialog.js';
 import { sentInTheClear } from './transport.js';
@@ -119,7 +121,7 @@ function ownerLine(p: Project) {
 export async function projectsView(root: HTMLElement) {
   const setUploadContext = claimUploadContext();
   const [{ projects, folders = [] }, look] = await Promise.all([get<{ projects: Project[]; folders?: ProjectFolder[] }>('/api/projects'), localLook()]);
-  const refresh = () => { void projectsView(root); };
+  const refresh = () => { if (root.isConnected) void projectsView(root); };
   const follows = followsFrom(look);
   const sum = summarize(look?.folders || [], look?.checked_at);
   const summary = sum.total ? h('p', { class: `muted ls-summary${sum.attention ? ' attention' : ''}`, role: 'status' },
@@ -184,7 +186,7 @@ export async function projectsView(root: HTMLElement) {
     hero,
     tiles.length ? h('ul', { class: 'folder-list', 'aria-label': 'your folders' }, tiles) : null,
     loose.length ? list : null,
-    archived.length ? archivedSection(archived, () => projectsView(root)) : null], 'library-win'));
+    archived.length ? archivedSection(archived, refresh) : null], 'library-win'));
 }
 
 function arrivingRows(rows: ArrivingProject[]) {
@@ -239,7 +241,7 @@ function archivedSection(archived: ArchivedProject[], refresh: () => void) {
         e.target.disabled = true;
         try { await post(urls.restore(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(errorText(err)); }
       } }, 'restore'),
-      h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
+      h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, refresh) }, 'delete permanently\u2026')));
   return h('details', { class: 'archived' },
     h('summary', null, `archived (${archived.length})`),
     h('ul', { class: 'archived-list' }, archived.map(row)));

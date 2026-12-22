@@ -1,4 +1,4 @@
-import { h, clear, whenClosed } from './dom.js';
+import { h, clear, openDialog } from './dom.js';
 import { get, post, del, shareUrls } from './api.js';
 import type { Access, ProjectMember } from './model.js';
 import { avatar } from './avatar.js';
@@ -21,9 +21,7 @@ export async function openAccessDialog(project: string, me: string, { canManage 
     h('div', { class: 'row end' },
       canManage && h('button', { class: 'button', onclick: () => { dialog.close(); openShareDialog(project, me); } }, 'manage sharing…'),
       h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
   try {
     const { you, members } = await get<{ you: Access; members: ProjectMember[] }>(shareUrls.access(project));
     const order = { owner: 0, editor: 1, viewer: 2 };
@@ -48,9 +46,7 @@ export async function openShareDialog(project: string, me: string) {
     h('p', { class: 'muted' }, 'this project is private: only the people listed here can see it, admins included. a project always keeps at least one owner, and its creator stays an owner.'),
     body, error,
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
 
   const levelSelect = (value: string) => h('select', { 'aria-label': 'Access level' },
     LEVELS.map(([v, label]) => h('option', { value: v, selected: v === value }, label)));

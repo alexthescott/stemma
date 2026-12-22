@@ -1,4 +1,4 @@
-import { h } from './dom.js';
+import { h, keepFocusIn } from './dom.js';
 import { onConn, retryNow } from './conn.js';
 import type { ConnState } from './conn.js';
 import { mouseStudy } from './mousestudy.js';
@@ -23,6 +23,7 @@ export function startOfflineScreen(wanted: () => boolean) {
       h('div', { class: 'offline-actions' }, retry, browse),
       h('p', { class: 'offline-credit' }, 'mouse study 02')));
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') browse.click(); });
+  keepFocusIn(el);
   document.body.append(el);
 
   let dismissed = false;

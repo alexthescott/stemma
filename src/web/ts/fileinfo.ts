@@ -1,4 +1,4 @@
-import { h, fmtBytes, whenClosed, plural } from './dom.js';
+import { h, fmtBytes, openDialog, plural } from './dom.js';
 import { fileMetaPanel } from './filemeta.js';
 import { parentOf, baseName, within } from './editmodel.js';
 import { kindLabel } from './deskutil.js';
@@ -57,7 +57,5 @@ export function openInfo({ staged, ref, meta, itemOf }: InfoSource, paths: strin
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide info-dialog', 'aria-label': `Info: ${title}` },
     h('div', { class: 'stack' }, h('h2', null, title), h('dl', { class: 'info-grid' }, rows), extra,
       h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
 }

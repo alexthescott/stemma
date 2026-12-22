@@ -3,7 +3,7 @@ import { h, fmtDate, fmtDay } from './dom.js';
 import { get, urls } from './api.js';
 import { layoutGraph, edgePath, simplifyHistory } from './graphlayout.js';
 import type { ProjectLog, Snapshot } from './model.js';
-import type { PageTarget } from './project.js';
+import type { PageTarget } from './projecttypes.js';
 
 interface GraphDrawOptions { headsAt: Map<string, string[]>; currentSnap?: string; snapParam: string; go(next: PageTarget): void; pick?: string }
 interface GraphPanelOptions extends GraphDrawOptions {

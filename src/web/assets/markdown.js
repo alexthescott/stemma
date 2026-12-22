@@ -1,5 +1,3 @@
-// Minimal, safe Markdown -> DOM. Builds elements directly (no HTML parsing), and
-// only http(s)/mailto links are made clickable.
 import { h } from './dom.js';
 function safeHref(url) {
     return /^(https?:|mailto:)/i.test(url) ? url : null;

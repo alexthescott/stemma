@@ -1,18 +1,13 @@
-// Labels, notes, favorites and play counts belong to the file's content within the project, so they follow it
-// across versions and lines. Everything user-written goes in as text.
 import { h, fmtDate } from './dom.js';
 import { get, post, del } from './api.js';
 import { byline } from './avatar.js';
 import { errorText } from './util.js';
-/** The newest loaded meta per project, so a play counted by the player shows up beside the file. */
 const live = new Map();
-/** Counts one play of this file's content on the node. Nothing says who played it. */
 export async function countListen(project, hash) {
     await post(`${base(project)}/listen`, { hash });
     live.get(project)?.bump(hash);
 }
 const base = (project) => `/api/projects/${encodeURIComponent(project)}/filemeta`;
-/** `null` if it can't be read: the page works without it. */
 export async function loadFileMeta(project) {
     let data;
     try {
@@ -31,12 +26,9 @@ export async function loadFileMeta(project) {
         data,
         listens: (hash) => data.listens?.[hash] || 0,
         label: (hash) => data.labels[hash]?.color || null,
-        /** Ordinary notes; a comment on the waveform is in `comments`. */
         notes: (hash) => (data.notes[hash] || []).filter((n) => n.at_ms == null && !n.parent),
-        /** Comments and their replies, oldest first. */
         comments: (hash) => (data.notes[hash] || []).filter((n) => n.at_ms != null || !!n.parent),
         isFavorite: (hash) => data.favorites.includes(hash),
-        // A listener whose element has left the page drops itself.
         watch(el, fn) {
             const l = (hash) => { if (!el.isConnected)
                 listeners.delete(l);
@@ -71,7 +63,6 @@ export async function loadFileMeta(project) {
         },
         async deleteNote(hash, id) {
             await del(`${base(project)}/notes/${encodeURIComponent(id)}`);
-            // A comment's replies go with it.
             data.notes[hash] = (data.notes[hash] || []).filter((n) => n.id !== id && n.parent !== id);
             if (!data.notes[hash].length)
                 delete data.notes[hash];
@@ -151,8 +142,6 @@ export function fileMetaPanel(meta, hash) {
             return;
         attempt(addBtn, async () => { await meta.addNote(hash, value); text.value = ''; });
     });
-    // The server counts characters (code points); the textarea's maxlength counts UTF-16
-    // units, which would make every emoji cost two. Trim by code points instead.
     text.addEventListener('input', () => {
         const chars = Array.from(text.value);
         if (chars.length > maxChars)

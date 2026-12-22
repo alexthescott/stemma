@@ -1,14 +1,13 @@
-import { h, clear } from './dom.js';
+import { h } from './dom.js';
 import { get } from './api.js';
 import { enc } from './util.js';
 const COMPARE_LABEL = { same: 'same', node_only: 'node only', downloaded: 'downloaded', local_only: 'this folder only', differs: 'differs' };
-// Read-only until "bring in" is pressed.
 export function comparePanel(server, project, dirInput, line = null) {
     const box = h('div', { class: 'ls-compare' });
     const choices = new Map();
     const statusCells = new Map();
     let differing = [];
-    let noVersions = false; // the project has nothing saved yet: every file here is the folder's own
+    let noVersions = false;
     const run = async () => {
         const dir = dirInput.value.trim();
         choices.clear();
@@ -42,7 +41,6 @@ export function comparePanel(server, project, dirInput, line = null) {
             box.replaceChildren(h('p', { class: 'error' }, e.message));
         }
     };
-    // The choices that the bring-in sends; null when a differing file still has no choice.
     const settled = () => {
         const out = {};
         for (const path of differing) {
@@ -53,7 +51,6 @@ export function comparePanel(server, project, dirInput, line = null) {
         }
         return out;
     };
-    // Files the transfer has brought in show as downloaded, instead of "node only".
     const mark = (finished) => {
         for (const path of finished) {
             const c = statusCells.get(path);

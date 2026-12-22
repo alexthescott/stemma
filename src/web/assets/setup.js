@@ -1,5 +1,3 @@
-// First run in client mode (src/server/client_setup.rs). The other choice, joining someone else's
-// node, is the connect form in folders.ts.
 import { h, clear, windowBox, fmtBytes } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
 import { errorText, poll } from './util.js';
@@ -16,7 +14,6 @@ export async function welcomeView(root, sub) {
         h('a', { class: 'button', href: '#/folders/setup' }, 'connect to a node')
     ]));
 }
-/** Stemma does not encrypt the store: whoever holds the drive can read it. The OS can lock it. */
 function encryptHint() {
     const ua = navigator.userAgent;
     const how = /Mac/.test(ua) ? 'in finder, right-click the drive ▸ encrypt'
@@ -61,14 +58,13 @@ async function hostView(root) {
             card.classList.toggle('sel', !!card.querySelector('input:checked'));
     });
     async function waitForNode() {
-        // The sync-only server stops and the real one starts on the same address, within a few seconds.
         const up = await poll(async () => {
             try {
                 const r = await fetch('/api/instance', { cache: 'no-store' });
                 return r.ok && (await r.json())?.kind === 'host';
             }
             catch {
-                return false; /* the address is between servers */
+                return false;
             }
         }, Boolean, { every: 500, tries: 120 });
         if (up)
@@ -105,8 +101,6 @@ async function hostView(root) {
                 await waitForNode();
                 status.textContent = 'signing you in…';
                 await login(name.value.trim(), pass.value);
-                // A whole new page load: this address now belongs to the node, with none of the old state.
-                // Then the last question: who can reach it. (Assigning only a new hash would not reload.)
                 history.replaceState(null, '', '/#/sync/reach');
                 location.reload();
             }

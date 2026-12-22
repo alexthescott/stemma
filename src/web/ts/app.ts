@@ -1,5 +1,5 @@
 import { h, logoMark } from './dom.js';
-import { get, post, restoreSession, setUnauthorizedHandler, setPasskeyConfirmer, ApiError, forgetSeen } from './api.js';
+import { get, post, restoreSession, setUnauthorizedHandler, setPasskeyConfirmer, ApiError } from './api.js';
 import { confirmWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { loginView, projectsView } from './views.js';
 import { shareInView } from './sharein.js';
@@ -72,7 +72,7 @@ function parseHash(): { view: string; name?: string; token?: string; sub?: strin
 let nodeBannerEl: HTMLDivElement | null = null;
 function nodeBannerElement() {
   if (!nodeBannerEl) {
-    const when = h('span', { class: 'node-banner-when' });
+    const when = h('span', { class: 'node-banner-when', 'aria-live': 'off' });
     const retry = h('button', { type: 'button', class: 'linklike node-banner-retry', onclick: retryNow }, 'retry now');
     const what = h('span', { class: 'node-banner-what' });
     nodeBannerEl = h('div', { class: 'node-banner', role: 'status', hidden: true }, what, when, ' ', retry);
@@ -142,7 +142,6 @@ function signedOut() {
   user = null;
   role = 'member';
   frame = null;
-  forgetSeen();
   resetPrefs();
   clearTrack();
   // The next person on this device starts clean. (Named in sw.ts as well.)
@@ -155,7 +154,7 @@ function buildClientTopbar() {
   const bar = h('header', { class: 'topbar' },
     h('a', { href: '#/folders', class: 'brand' }, logoMark(), 'stemma'),
     h('nav', { 'aria-label': 'Main' }, folders, setup)) as Topbar;
-  bar.setCurrent = (view, route) => {
+  bar.setCurrent = (_view, route) => {
     const on = route?.sub === 'setup' ? setup : folders;
     for (const a of [folders, setup]) { if (a === on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   };
@@ -327,7 +326,7 @@ async function renderPage() {
   // On a node the folders list is a section of the sync page (the drill-down screens keep their routes).
   if (route.view === 'folders' && !route.sub && !clientMode) { location.replace('#/sync/folders'); return; }
   if (!clientMode) startEvents();
-  const main = h('main', { class: 'content' });
+  const main = h('main', { class: 'content', tabindex: -1 });
   // Shown while the node is unreachable: folders still work, listings and previews are the ones kept.
   const nodeBanner = nodeBannerElement();
   const notePending = frame ? null : banner(); // runs alongside the view's own requests
@@ -363,7 +362,12 @@ async function renderPage() {
     app.replaceChildren(frame.topbar, page);
   }
   frame.topbar.setCurrent(route.view, route);
+  const hadPage = frame.page.childElementCount > 0;
   frame.page.replaceChildren(...[frame.note, nodeBanner, main].filter(Boolean) as Node[]);
+  const what = route.view === 'project' ? route.name : main.querySelector('h1')?.textContent;
+  document.title = what ? `${what} \u00b7 stemma` : 'stemma';
+  // What was pressed went with the old page: start the keyboard and a screen reader at the new one.
+  if (hadPage && (!document.activeElement || document.activeElement === document.body)) main.focus({ preventScroll: true });
   refreshDock();
 }
 

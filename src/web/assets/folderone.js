@@ -47,7 +47,6 @@ function previewWindow(dir, row) {
     const side = (label, key) => h('div', { class: 'ls-side' }, h('strong', null, label), has[key] ? media(dir, row.path, key) : h('p', { class: 'muted' }, key === 'mine' ? 'not in this folder' : 'not on the node'));
     return windowBox(row.path, h('div', { class: 'ls-sides' }, side('this folder', 'mine'), side('on the node', 'theirs')));
 }
-// Following another line changes no file: the folder then shows how it differs, with the usual plan.
 function lineWindow(dir, f, err, redo) {
     const gone = f.state === 'line_gone';
     if (!gone && !f.merged_into)
@@ -93,7 +92,6 @@ function changesWindows(f) {
         windowBox(`on the node · +${f.theirs.length}`, theirs),
     ];
 }
-// Returns the two windows; the state they share stays in here.
 function fileBrowser(dir, rows) {
     let selected = null;
     let filter = 'all';
@@ -120,7 +118,6 @@ function fileBrowser(dir, rows) {
     showPreview();
     return [windowBox(`files that differ · ${rows.length}`, [filters, list]), previewSlot];
 }
-// Neither action touches any file on this computer or anything on the node.
 function folderTools(dir, f, err) {
     const stop = confirmButton('stop following', 'stop following this project? nothing on this computer or the node is deleted.', async () => {
         try {
@@ -150,8 +147,6 @@ export async function folderView(root, dir, redo, isStale) {
     const err = h('p', { class: 'error' });
     const name = basename(dir);
     root.append(h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ` / ${name}`), h('div', { class: 'page-head' }, h('h1', null, name), tag(f.state)), h('p', { class: 'muted ls-path' }, dir), err);
-    // Filled in below, once the folder's comparison exists, so a transfer started in another window
-    // still marks this folder's rows as they land.
     const band = h('div');
     root.append(band);
     if (f.interrupted)
@@ -159,8 +154,6 @@ export async function folderView(root, dir, redo, isStale) {
     if (f.stash)
         root.append(stashWindow(dir, f, err, redo));
     if (f.state === 'never_synced') {
-        // Already on its way elsewhere (a first `stemma sync`, the tray): follow it, rather than offer to
-        // bring the node's version in the other way.
         const moving = (a) => a.busy.find((b) => sameDir(b.folder, dir));
         const elsewhere = moving(await get('/api/local/activity'));
         if (isStale())
@@ -191,7 +184,6 @@ export async function folderView(root, dir, redo, isStale) {
         return;
     }
     const [left, right] = [changesWindows(f), fileBrowser(dir, fileRows(f))];
-    // Some states offer no action; `append(null)` would write the word "null" into the page.
     root.append(...[
         h('div', { class: 'ls-cols' }, h('div', { class: 'ls-col' }, left), h('div', { class: 'ls-col wide' }, right)),
         actionsWindow(dir, f, err, redo),
@@ -210,7 +202,6 @@ function neverSyncedWindow(dir, f, err, redo, slot = {}) {
             }
             note.textContent = 'starting…';
             const { job } = await post('/api/local/adopt', { dir, choices });
-            // The band above the list draws the progress; this note only waits for the job to finish.
             try {
                 await watchJob(job, h('div'), (p) => pane.mark(p.finished));
             }
@@ -220,7 +211,6 @@ function neverSyncedWindow(dir, f, err, redo, slot = {}) {
             }
             redo();
         }) }, 'bring in from the node');
-    // With nothing on the node there is nothing to bring in: this folder's files are the first version.
     const first = h('button', { class: 'button primary', type: 'button', onclick: () => act(first, err, async () => {
             if (await pushDir(dir, err, redo))
                 redo();

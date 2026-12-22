@@ -1,4 +1,4 @@
-import { h, clear } from './dom.js';
+import { h, clear, keepFocusIn } from './dom.js';
 import { get, post } from './api.js';
 import { enc, errorText } from './util.js';
 const STATE = {
@@ -12,8 +12,6 @@ const STATE = {
     never_synced: 'never synced',
     error: 'could not check',
 };
-/** The same folder, however the path is written: slashes either way, a trailing one, a `\\?\` prefix,
- *  and (for a Windows path, where the filesystem ignores case) upper or lower case. */
 export function sameDir(a, b) {
     const norm = (p) => {
         const s = p.replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '');
@@ -38,9 +36,7 @@ export async function act(btn, errBox, work) {
         btn.disabled = false;
     }
 }
-// Whether a transfer that just failed left something to carry on from.
 export const wasCutOff = (dir) => get(`/api/local/folder?dir=${enc(dir)}`).then((f) => !!f.interrupted, () => false);
-// A button that asks "sure?" in place before doing something that replaces files.
 export function confirmButton(label, question, onYes, cls = '') {
     const slot = h('span', { class: 'ls-confirm' });
     const ask = h('button', { class: `button ${cls}`.trim(), type: 'button', onclick: () => {
@@ -50,14 +46,16 @@ export function confirmButton(label, question, onYes, cls = '') {
     slot.append(ask);
     return slot;
 }
-// A browser cannot show real paths, so this asks the local server to list them. A new name typed
-// below the list is created later.
 export function pickFolder(start, onPick) {
     const overlay = h('div', { class: 'ls-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'choose a folder' });
     const body = h('div', { class: 'ls-modal-body' });
     overlay.append(body);
     document.body.append(overlay);
-    const close = () => overlay.remove();
+    const before = document.activeElement;
+    const close = () => { overlay.remove(); before?.focus?.(); };
+    keepFocusIn(overlay);
+    overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape')
+        close(); });
     async function show(path) {
         clear(body);
         let r;
@@ -74,11 +72,10 @@ export function pickFolder(start, onPick) {
                 close();
                 onPick(n ? `${r.path.replace(/[\\/]$/, '')}/${n}` : r.path);
             } }, 'use this folder'), h('button', { class: 'button', type: 'button', onclick: close }, 'cancel')));
+        body.querySelector('button')?.focus();
     }
     show(start);
 }
-// When the safety check refuses because most files would be removed, offer to go ahead rather
-// than leave an error the person cannot act on.
 export async function pushDir(dir, err, redo) {
     try {
         return await post('/api/local/push', { dir });
@@ -87,7 +84,7 @@ export async function pushDir(dir, err, redo) {
         if (await wasCutOff(dir)) {
             redo();
             return null;
-        } // the page now offers resume, and says why
+        }
         if (e.status !== 409 || !/would remove/.test(e.message))
             throw e;
         err.textContent = e.message.replace(/\s*If it is really what you want, run again with --force\./, '');

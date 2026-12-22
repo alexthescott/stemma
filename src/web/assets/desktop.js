@@ -1,5 +1,3 @@
-// Edits collect as pending changes and become one new version on "save version" (editmodel.ts,
-// src/repo/edit.rs); nothing touches the store before that.
 import { h, clear, fmtBytes, plural } from './dom.js';
 import { get, urls } from './api.js';
 import { fileIcon } from './fileicons.js';
@@ -20,8 +18,6 @@ import { fileMenuItems } from './deskmenu.js';
 import { clipboard } from './deskstate.js';
 import { makeCommands } from './deskcommands.js';
 import { attachInput } from './deskinput.js';
-/** `ref`: the full snapshot id. `viewed`: the file open in the viewer, if any. `edit` null means
-  *  read only, and `readOnlyWhy` says why. */
 export function fileDesktop(ctx) {
     const { project, line, base, baseDirs, pending } = ctx;
     const canEdit = !!ctx.edit;
@@ -39,7 +35,7 @@ export function fileDesktop(ctx) {
         lastPointer: 'mouse',
         typed: '',
         typedAt: 0,
-    }; // the services are added below, before anything uses them
+    };
     const selected = desk.selected;
     const { el: flashEl, flash } = flashMessage();
     const fail = (err) => flash(errorText(err, err?.message || 'something went wrong'), true);
@@ -64,7 +60,6 @@ export function fileDesktop(ctx) {
     const stage = (...ops) => canEdit && ops.length > 0 && commit(pending.withAdded(...ops));
     const refuse = () => { flash(ctx.readOnlyWhy || 'you can’t change this version.', true); };
     let columns = parseColumns(currentPrefs()?.ui?.fileColumns);
-    // The history behind the version, read once and only when a column or the sort needs it.
     let dates = null;
     let datesAsked = false;
     function wantDates() {
@@ -90,7 +85,6 @@ export function fileDesktop(ctx) {
         for (const it of desk.items)
             it.el.querySelector('.where')?.replaceWith(whereMark(whereNow.get(it.path)));
     });
-    // Rows whose staged state changed since the last paint flash once (the first paint never does).
     const lastState = new Map();
     let painted = false;
     function itemEl(it) {
@@ -113,19 +107,16 @@ export function fileDesktop(ctx) {
         });
         return node;
     }
-    /** The base version with the pending edits on top; edits that no longer fit are dropped. */
     function restage() {
         try {
             desk.staged = applyAll(base, pending.ops);
         }
         catch (e) {
-            // The saved version changed under these edits, or storage held something stale: start clean.
             pending.set([]);
             desk.staged = base;
             flash(`your pending changes no longer fit this version and were dropped. (${e.message})`, true);
         }
     }
-    /** Walks up to a folder that still exists (the one we were in may have been moved or deleted). */
     function stayInAFolder() {
         let dir = ctx.dir;
         while (dir && !desk.staged.isDir(dir))
@@ -186,7 +177,6 @@ export function fileDesktop(ctx) {
         const b = h('button', { type: 'button', class: `colhead col-${key}`, 'aria-pressed': String(desk.sort === key), tabindex: '-1', onclick: () => setSort(key) }, label, desk.sort === key ? ' ▾' : '');
         return b;
     }
-    // "Current" files: the one open in the viewer and the one loaded in the player. Not selection.
     function markCurrent(it) {
         const t = getTrack();
         const playing = !!(t && !it.isDir && it.hash && it.origin && t.key === trackKey(it.hash, it.origin));
@@ -203,7 +193,6 @@ export function fileDesktop(ctx) {
         }
         desk.items.forEach(markCurrent);
     });
-    // After the first paint only items whose state changed are touched: O(changed), not O(folder).
     function paintSelection() {
         const cutNow = cutPaths(project, line);
         const tabStop = desk.current || desk.items[0]?.path;
@@ -261,7 +250,6 @@ export function fileDesktop(ctx) {
     function setColumns(next) {
         columns = COLUMN_KEYS.filter((c) => next.includes(c));
         saveUiPref('fileColumns', columns.join(','));
-        // A hidden column is no longer offered as a sort.
         if (desk.sort !== 'name' && !sortKeys().includes(desk.sort))
             setSort('name');
         else {
@@ -280,7 +268,7 @@ export function fileDesktop(ctx) {
         itemOf, selectedItems, targets, select, paintSelection, render,
     });
     const commands = makeCommands(desk);
-    const { open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, moveTo, copyTo, movePicker, startRename, canEditText, editText, openInfo, download, convert, } = commands;
+    const { open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, movePicker, startRename, canEditText, editText, openInfo, download, convert, } = commands;
     const menuActions = {
         newFolder, newTextFile, pasteInto, setView, setSort, openInfo, targets, copyToClip, movePicker,
         duplicate, removeSelected, open, editText, download, startRename, fail, convert,
@@ -310,7 +298,6 @@ export function fileDesktop(ctx) {
     return { el, staged: () => desk.staged, currentDir: () => ctx.dir, editText, canEditText };
 }
 const STATE_MARK = { new: ['+', 'new, not saved yet'], edited: ['~', 'edited, not saved yet'], moved: ['→', 'moved or renamed, not saved yet'] };
-/** One file or folder as drawn, before any handler is attached. */
 function itemNode(it, look) {
     const thumb = h('span', { class: 'thumb', 'aria-hidden': 'true' }, fileIcon(it.isDir ? 'dir' : it.kind, it.name));
     if (!it.isDir && it.kind === 'image' && it.origin && !it.content)
@@ -341,12 +328,10 @@ const COLUMN_CELL = {
     by: (it) => it.by || '–',
     plays: (it) => (it.plays ? String(it.plays) : '–'),
 };
-/** The paths cut to the clipboard from this project and line. */
 function cutPaths(project, line) {
     const c = clipboard.value;
     return c && c.mode === 'cut' && c.project === project && c.line === line ? new Set(c.paths) : new Set();
 }
-/** `root / a / b` for `dir`, one link per folder. */
 function drawCrumbTrail(box, dir, link) {
     clear(box);
     box.append(link('root', ''));
@@ -356,9 +341,6 @@ function drawCrumbTrail(box, dir, link) {
         box.append(' / ', link(part, acc));
     }
 }
-/** The desktop on screen; one listener for the page's life rather than one per render. (The
- *  changes themselves are kept in sessionStorage, which is what saves them on iOS, where this
- *  question is never asked.) */
 let leaving = null;
 window.addEventListener('beforeunload', (e) => {
     if (leaving?.el.isConnected && leaving.pending.ops.length) {
@@ -366,11 +348,9 @@ window.addEventListener('beforeunload', (e) => {
         e.returnValue = '';
     }
 });
-/** Asks before the page is left with unsaved changes, while `el` is shown. */
 function warnBeforeLeaving(el, pending) {
     leaving = { el, pending };
 }
-/** Which columns the list shows; a change is saved for the account straight away. */
 function columnPicker(columns, setColumns) {
     const boxes = COLUMN_KEYS.map((c) => h('label', { class: 'menu-item check' }, h('input', {
         type: 'checkbox', checked: columns.includes(c),
@@ -382,7 +362,6 @@ function drawToolbar(box, { view, sort, sortKeys, columns, setView, setSort, set
     const layout = (key) => h('button', {
         type: 'button', class: 'button small', 'aria-pressed': String(view === key), onclick: () => setView(key),
     }, key);
-    // Redrawn after each column is ticked: keep the picker open and the focus where it was.
     const wasOpen = box.querySelector('.columns-menu')?.hasAttribute('open');
     const focused = box.querySelector('.columns-menu input:focus');
     const focusAt = focused ? [...box.querySelectorAll('.columns-menu input')].indexOf(focused) : -1;

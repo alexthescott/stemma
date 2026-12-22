@@ -1,10 +1,6 @@
-// A small player for comparing versions side by side (reconcile, merge, a conversion not saved
-// yet), drawn in the app's 1-bit look instead of the browser's own controls. It plays the file on
-// its own: the dock's player is paused while it does, and so is any other small player.
 import { h, fmtDuration } from './dom.js';
 import { audio as dockAudio } from './player.js';
 const playing = new Set();
-/** `label` names the file and its side for screen readers ("this folder: rain.flac"). */
 export function miniPlayer(src, label) {
     const el = h('audio', { preload: 'none', src });
     const play = h('button', { type: 'button', class: 'button small mini-play', 'aria-label': `play ${label}` }, '▶');
@@ -46,7 +42,6 @@ export function miniPlayer(src, label) {
             el.currentTime = (Number(seek.value) / 1000) * el.duration;
         fill();
     });
-    // A player taken off the page stops: the page that showed it has moved on.
     new MutationObserver((_, obs) => { if (!box.isConnected && box.dataset.shown) {
         el.pause();
         obs.disconnect();

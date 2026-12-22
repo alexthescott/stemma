@@ -1,5 +1,3 @@
-// Arrow keys move, Enter runs, Escape (or a click elsewhere, a scroll, a resize) closes. One menu
-// is open at a time.
 import { h } from './dom.js';
 let open = null;
 export function closeMenu() {
@@ -13,7 +11,6 @@ export function closeMenu() {
 }
 export function openMenu({ x, y, items, label = 'actions', restore = document.activeElement }) {
     closeMenu();
-    // Drop separators that would lead or trail or double up (items come from conditions).
     const clean = [];
     for (const it of items.filter(Boolean)) {
         if (it.sep && (!clean.length || clean[clean.length - 1].sep))
@@ -92,7 +89,6 @@ export function openMenu({ x, y, items, label = 'actions', restore = document.ac
         closeMenu(); };
     const away = () => closeMenu();
     el.addEventListener('keydown', onKey);
-    // Capture phase so a click that something else would swallow still closes the menu.
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('contextmenu', outside, true);
     window.addEventListener('resize', away);

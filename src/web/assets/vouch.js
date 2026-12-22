@@ -1,15 +1,12 @@
-// The visited node's sign-in page sends the browser to the home node, where the person confirms;
-// it comes back with a signed answer (src/server/vouch.rs).
 import { h, clear, windowBox } from './dom.js';
 import { get, post, setCsrf } from './api.js';
 import { FormError, errorText } from './util.js';
-/** Where to go once signed in, when sign-in interrupted something (a node asking to vouch). */
 const AFTER_KEY = 'stemma:after-signin';
 export function rememberAfterSignin(hash) {
     try {
         sessionStorage.setItem(AFTER_KEY, hash);
     }
-    catch { /* private window: back to the start */ }
+    catch { }
 }
 export function takeAfterSignin() {
     try {
@@ -21,7 +18,6 @@ export function takeAfterSignin() {
         return '#/';
     }
 }
-/** "sign in with macmini" buttons for the sign-in page, or nothing when no node may. */
 export function homeButtons(error) {
     const row = h('div', { class: 'stack signin-homes', hidden: true });
     get('/api/signin/homes').then(({ homes }) => {
@@ -71,7 +67,6 @@ const ASKS = {
         ],
     }),
 };
-/** At the home node: another node asks to sign the person in, pair as theirs, or take over their account. */
 export async function vouchView(root, request, user) {
     const error = h('p', { class: 'error', role: 'alert' });
     let asking;
@@ -99,7 +94,6 @@ export async function vouchView(root, request, user) {
     clear(root);
     root.append(h('div', { class: 'page-head' }, h('h1', null, ask.head)), windowBox(ask.box, [...ask.text, error, h('div', { class: 'row wrap vouch-actions' }, go, h('a', { class: 'button', href: '#/' }, ask.no))]));
 }
-/** The page for an answer to a request this node made: runs `finish`, then `done` fills in the result or the error shows. */
 async function answerPage(root, heading, working, finish, done, back = { href: '#/', text: 'back to projects' }) {
     clear(root);
     const status = h('p', { class: 'muted', role: 'status' }, working);
@@ -113,14 +107,13 @@ async function answerPage(root, heading, working, finish, done, back = { href: '
         status.after(h('a', { class: 'button', href: back.href }, back.text));
     }
 }
-/** Back at the node that asked, with the home node's agreement that it is the person's own: finish pairing. */
 export async function sameAccountView(root, assertion) {
     let peer = '';
     try {
         peer = sessionStorage.getItem('stemma:same-account-peer') || '';
         sessionStorage.removeItem('stemma:same-account-peer');
     }
-    catch { /* none */ }
+    catch { }
     await answerPage(root, 'pair your own node', 'pairing…', async () => {
         if (!peer)
             throw new FormError('this page does not know which node was being paired. start again from the node\u2019s page.');
@@ -130,7 +123,6 @@ export async function sameAccountView(root, assertion) {
         status.after(h('a', { class: 'button primary', href: '#/sync/nodes' }, 'back to nodes'));
     }, { href: '#/sync/nodes', text: 'back to nodes' });
 }
-/** Back at the visited node with the home node's answer: finish signing in. */
 export async function signinFromView(root, assertion, onSignedIn) {
     clear(root);
     const status = h('p', { class: 'muted', role: 'status' }, 'signing you in…');
@@ -147,7 +139,6 @@ export async function signinFromView(root, assertion, onSignedIn) {
     }
 }
 const moved = new Map();
-/** Finishes the move once per answer, so a redraw of the page does not ask again. */
 export async function moveHomeView(root, assertion) {
     await answerPage(root, 'move your account', 'moving…', () => {
         if (!moved.has(assertion))

@@ -1,18 +1,14 @@
-// One bar per BAR_PX, each the loudest peak in its slice of the visible window, so detail follows
-// the zoom, not the track's length. wavepaint.ts draws; waveinput.ts reads the pointer and keys.
 import { h, fmtDuration } from './dom.js';
 import { audio, autoNextButton, resume, stepButton } from './player.js';
 import { maxZoom as zoomLimit, clampWindow, zoomWindow } from './wavemath.js';
 import { barsAcross, createPainter, followPlayhead } from './wavepaint.js';
 import { attachWaveInput } from './waveinput.js';
-// Drives the app-wide audio element (player.ts), which outlives this view. With `peaks` null it
-// takes its final size and keeps its controls inert until `setData` or `setStatus`.
 export function waveformPlayer({ key, peaks = null, duration = 0, status = '', loading = false }) {
     let ready = !!peaks;
     peaks = peaks || [];
     const ac = new AbortController();
     const on = (target, ev, fn, opts) => target.addEventListener(ev, fn, { signal: ac.signal, ...opts });
-    let attached = false; // set after first paint; from then on a detached view unhooks itself
+    let attached = false;
     const canvas = h('canvas', { class: 'waveform', role: 'slider', tabindex: 0,
         'aria-label': 'Seek (arrow keys skip 5 seconds, or a tenth of a short clip; + and - zoom, 0 shows all)' });
     const painter = createPainter(canvas);
@@ -31,7 +27,6 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '', l
     };
     for (const ev of ['play', 'pause', 'ended'])
         on(audio, ev, sync);
-    // `timeupdate` fires only a few times a second: redraw every frame while playing so the playhead glides.
     let raf = 0;
     const tick = () => {
         raf = 0;
@@ -43,7 +38,6 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '', l
         raf = requestAnimationFrame(tick); };
     for (const ev of ['play', 'playing'])
         on(audio, ev, kick);
-    // As fractions of the whole file.
     const view = { start: 0, len: 1, dragging: false };
     const bars = () => barsAcross(canvas.clientWidth);
     const maxZoom = () => zoomLimit(peaks.length, bars());
@@ -71,7 +65,6 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '', l
     const wrap = h('div', { class: 'player', 'data-key': key }, canvas, markRow, controls);
     attachWaveInput(canvas, view, {
         signal: ac.signal, ready: () => ready, maxZoom, clamp: clampView, draw, zoomAt, zoomCentered, fit, skip, togglePlay,
-        // Arrow keys skip 5 s, but never more than a tenth of a short clip.
         stepFor: (secs) => Math.min(secs, Math.max(0.05, totalDur() * 0.1)),
         seekInView: (ratio) => {
             const dur = totalDur();
@@ -80,13 +73,11 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '', l
             draw();
         },
     });
-    // Short clips read better with hundredths of a second than as 0:00 / 0:01.
     const fmtTime = (t, dur) => (dur < 10 ? `${t.toFixed(2)}s` : fmtDuration(t));
     let currentStatus = status;
     let loading_ = loading;
     let loadRaf = 0;
     let drawn = '';
-    /** `always` false: only when something would look different (a playing track asks every frame). */
     function draw(always = true) {
         if (attached && !wrap.isConnected) {
             ac.abort();
@@ -103,7 +94,6 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '', l
         for (const b of [zoomIn, zoomOut, zoomFit])
             b.disabled = maxZoom() < 2;
         clampView();
-        // While playing zoomed in, the waveform scrolls under the playhead.
         if (view.len < 1 && !audio.paused && !view.dragging) {
             view.start = followPlayhead(view.start, view.len, progress, peaks.length, bars());
             clampView();
@@ -115,17 +105,18 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '', l
         drawn = sig;
         painter.wave(painter.begin(), { peaks, viewStart: view.start, viewLen: view.len, progress, hasDuration: !!dur, status: currentStatus });
         time.textContent = `${fmtTime(audio.currentTime, dur)} / ${fmtTime(dur, dur)}`;
+        canvas.setAttribute('aria-valuemin', '0');
+        canvas.setAttribute('aria-valuemax', String(Math.round(dur)));
+        canvas.setAttribute('aria-valuenow', String(Math.round(audio.currentTime)));
+        canvas.setAttribute('aria-valuetext', `${fmtTime(audio.currentTime, dur)} of ${fmtTime(dur, dur)}`);
         drawMarks();
     }
-    // Comment marks sit in a row under the canvas, at the comment's place in the visible window. Marks
-    // within a few pixels of each other become one, with a count.
     let marks = [];
     let pick = () => { };
     let marksSig = '';
     function drawMarks() {
         const dur = totalDur();
         const width = canvas.clientWidth;
-        // draw() runs every frame while playing: rebuilding the buttons would drop a tap or the focus.
         const sig = JSON.stringify([marks, view.start, view.len, width, dur]);
         if (sig === marksSig)
             return;
@@ -155,7 +146,6 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '', l
         }));
     }
     wrap.setMarks = (m, onPick) => { marks = m; pick = onPick; drawMarks(); };
-    // A long press (no movement) asks for a comment at that point.
     let press = 0;
     let pressAt = { x: 0, y: 0 };
     on(canvas, 'pointerdown', (e) => {

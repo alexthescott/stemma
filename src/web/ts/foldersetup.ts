@@ -1,4 +1,4 @@
-import { h, clear, windowBox } from './dom.js';
+import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { enc, errorText } from './util.js';
 import type { LocalNode, LocalOverview } from './model.js';
@@ -21,7 +21,6 @@ export async function setupView(root: HTMLElement, params: URLSearchParams, redo
 export async function thisComputerWindows(err: HTMLElement, redo: Redraw): Promise<Node[]> {
   const ov = await get<LocalOverview>('/api/local/overview');
   if (!ov.remotes.length) return [connectWindow(err, redo)];
-  const r = ov.remotes[0];
   const radio = (name: string, value: string, current: string, title: string, text: string, onchange: (value: string) => void) => h('label', { class: `ls-card${current === value ? ' sel' : ''}` },
     h('input', { type: 'radio', name, value, checked: current === value ? true : null, onchange: () => onchange(value) }),
     h('span', null, h('strong', null, title), h('br'), h('span', { class: 'muted' }, text)));

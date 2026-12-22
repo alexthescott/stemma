@@ -1,11 +1,7 @@
-// A deleted line is only hidden for 14 days: no version or file is removed, and a line holding
-// versions nobody else has asks for its name first.
-import { h, clear, fmtDate, whenClosed, plural } from './dom.js';
+import { h, clear, fmtDate, openDialog, plural } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import { errorText } from './util.js';
 import { formDialog } from './formdialog.js';
-/** '' if nothing to say. main gets no note: it is what the others are measured against, and its
-  *  count would only be versions other nodes' copies have not caught up with. */
 export function lineNote(l) {
     if (l.name === 'main')
         return '';
@@ -25,7 +21,6 @@ export function canDeleteLine(access, me, l) {
     }
     return { ok: false, why: 'ask an owner' };
 }
-/** Stays on screen for a while above whatever page is shown; `lines` are restored together. */
 export function showUndoToast(project, lines) {
     document.querySelector('.undo-toast')?.remove();
     const text = lines.length === 1 ? `deleted line \u201c${lines[0]}\u201d` : `deleted ${lines.length} lines`;
@@ -35,7 +30,7 @@ export function showUndoToast(project, lines) {
                 for (const l of lines)
                     await post(lineUrls.restore(project), { line: l });
                 toast.remove();
-                window.dispatchEvent(new HashChangeEvent('hashchange')); // redraw the page behind with the line back
+                window.dispatchEvent(new HashChangeEvent('hashchange'));
             }
             catch (err) {
                 msg.textContent = errorText(err);
@@ -44,7 +39,6 @@ export function showUndoToast(project, lines) {
     document.body.append(toast);
     setTimeout(() => toast.remove(), 20_000);
 }
-/** Every line already merged into another, with the ones to delete ticked. Nothing is lost by it. */
 export function openTidyDialog({ project, lines, onDone }) {
     const error = h('p', { class: 'error', role: 'alert' });
     const boxes = lines.map((l) => ({ l, box: h('input', { type: 'checkbox', checked: true }) }));
@@ -72,9 +66,7 @@ export function openTidyDialog({ project, lines, onDone }) {
                 onDone(gone);
         }
     });
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
 }
 export function openDeleteLineDialog({ project, line, onDone }) {
     const holds = line.only_here || 0;
@@ -108,9 +100,7 @@ export function openDeletedLinesDialog({ project, onDone }) {
     const list = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'loading…'));
     const error = h('p', { class: 'error', role: 'alert' });
     const dialog = h('dialog', { class: 'wide line-dialog' }, h('div', { class: 'stack' }, h('h2', null, 'deleted lines'), h('p', { class: 'muted' }, 'kept for 14 days, then removed. deleting a line never deletes versions or files.'), list, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'close'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
     async function act(url, line, as) {
         error.textContent = '';
         try {

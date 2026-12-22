@@ -8,18 +8,14 @@ let track = null;
 const listeners = new Set();
 const emit = () => listeners.forEach((fn) => fn());
 export const getTrack = () => track;
-/** Calls `fn` on any change of track, queue or auto-next; `signal` unhooks it. */
 export const onChange = (fn, signal) => {
     listeners.add(fn);
     const off = () => listeners.delete(fn);
     signal?.addEventListener('abort', off, { once: true });
     return off;
 };
-/** The same track again changes nothing; a different one starts playing if something was playing. */
 export function loadTrack(t, { play = false } = {}) {
     if (track && track.key === t.key) {
-        // Same content from another place (the synced copy came or went): carry on where it was rather
-        // than keep asking an address that may now refuse.
         const moved = t.src !== track.src;
         track = { ...track, listen: t.listen || track.listen, src: t.src, href: t.href, title: t.title, peaks: t.peaks || track.peaks, duration: t.duration || track.duration };
         if (moved) {
@@ -44,8 +40,8 @@ export function loadTrack(t, { play = false } = {}) {
     syncMediaSession();
     emit();
 }
-const TAG_FETCH_LIMIT = 100; // a folder of hundreds of samples is not an album: name order, no tag lookups
-const RESTART_AFTER = 3; // "previous" restarts the track when it is further in than this many seconds
+const TAG_FETCH_LIMIT = 100;
+const RESTART_AFTER = 3;
 let queue = [];
 let queueId = '';
 let queueSeq = 0;
@@ -54,14 +50,10 @@ export function setAutoNext(on) {
     saveUiPref('autoNext', on ? 'on' : 'off');
     emit();
 }
-/** `info` is the file's tags when known. */
 export const getQueue = () => queue.map((q) => ({ key: q.key, title: q.title, href: q.href, info: knownInfo.get(q.key) || null }));
-/** Whether a player on the page is showing `key`. */
 function pageShows(key) {
     return [...document.querySelectorAll('.player[data-key]')].some((p) => p.dataset.key === key);
 }
-/** Starts `to`. If the page showed the track it replaces, the page moves along too (without a
-  *  history entry per song). */
 function play(to, loaded, pageFollows) {
     loadTrack({ listen: to.listen, key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks, duration: loaded.duration }, { play: true });
     if (pageFollows && to.href && location.hash !== to.href) {
@@ -70,7 +62,6 @@ function play(to, loaded, pageFollows) {
     }
     return true;
 }
-/** False if the item can't be played. */
 export async function playKey(key) {
     const to = queue.find((q) => q.key === key);
     if (!to || (track && track.key === key))
@@ -89,9 +80,7 @@ export async function playKey(key) {
     return play(to, loaded, onPage);
 }
 export const hasNext = () => !!(track && neighbour(queue, track.key, 1));
-export const hasPrevious = () => !!track; // on the first track, "previous" restarts it
-/** The same `id` (one folder of one version) again changes nothing. Usable at once in name order,
-  *  re-sorted by disc and track tags as `fetchTags` resolves. */
+export const hasPrevious = () => !!track;
 export function setQueue(id, items, fetchTags) {
     if (id === queueId)
         return;
@@ -117,7 +106,6 @@ export function setQueue(id, items, fetchTags) {
         syncMediaSession();
     });
 }
-/** `delta` is 1 or -1; false if there is no track that way. */
 export async function step(delta) {
     if (!track)
         return false;
@@ -131,7 +119,6 @@ export async function step(delta) {
         return false;
     const onPage = pageShows(from);
     let loaded = null;
-    // A track that can't be prepared is skipped, so one bad file doesn't end the album.
     while (to) {
         try {
             loaded = await to.load();
@@ -144,16 +131,14 @@ export async function step(delta) {
         to = neighbour(queue, to.key, delta);
     }
     if (!to || !loaded || !track || track.key !== from)
-        return false; // failed, or you moved on while it loaded
+        return false;
     return play(to, loaded, onPage);
 }
 audio.addEventListener('ended', () => { if (getAutoNext())
     step(1); });
-// iOS drops a paused stream's connection and every play() then fails until reload: resume
-// reloads the same file at the same place instead.
-let lastGood = 0; // the last position the track actually played at
-let wantPlay = false; // playing, or asked to play, as opposed to paused by someone
-let reloads = 0; // reloads since the track last made progress, so a truly broken file can't loop
+let lastGood = 0;
+let wantPlay = false;
+let reloads = 0;
 audio.addEventListener('play', () => { wantPlay = true; });
 audio.addEventListener('pause', () => { wantPlay = false; });
 audio.addEventListener('timeupdate', () => {
@@ -163,8 +148,6 @@ audio.addEventListener('timeupdate', () => {
         reloads = 0;
     lastGood = audio.currentTime;
 });
-// A play counts after 30 seconds actually heard (half of a shorter track), once per page session
-// per file. Seeking adds nothing: only small steps of the clock while playing are summed.
 const LISTEN_SECONDS = 30;
 const counted = new Set();
 let heard = 0;
@@ -191,8 +174,6 @@ audio.addEventListener('timeupdate', () => {
     counted.add(key);
     countListen(track.listen.project, track.listen.hash).catch(() => counted.delete(key));
 });
-/** Seeks to `at` once this source's metadata is in. Another track set before then is left alone:
- *  the listener would otherwise fire on it and jump it to the old position. */
 function seekWhenLoaded(at, then) {
     const src = audio.src;
     audio.addEventListener('loadedmetadata', () => {
@@ -222,7 +203,6 @@ export function resume() {
     }
     audio.play().then(() => { reloads = 0; }, (e) => {
         const name = e?.name;
-        // Not allowed: needs a tap, and a reload wouldn't get one. Aborted: a pause or a new track won.
         if (name === 'NotAllowedError' || name === 'AbortError')
             return;
         reloads = 0;
@@ -232,13 +212,11 @@ export function resume() {
 audio.addEventListener('error', () => {
     if (!track || !audio.getAttribute('src'))
         return;
-    // It had been playing: the connection went, not the file. Pick up where it was.
     if (lastGood > 0) {
         if (wantPlay)
             reload();
         return;
     }
-    // A track that fails to play never reaches 'ended': move on rather than go quiet.
     if (getAutoNext())
         step(1);
 });
@@ -253,7 +231,6 @@ export function autoNextButton(signal) {
     onChange(paint, signal);
     return b;
 }
-/** Inert when there is no track that way. */
 export function stepButton(delta, signal, cls = 'button skip') {
     const b = h('button', { type: 'button', class: cls, 'aria-label': delta < 0 ? 'Previous track' : 'Next track', onclick: () => { step(delta); } }, delta < 0 ? '|\u25C0\uFE0E' : '\u25B6\uFE0E|');
     const paint = () => { b.disabled = !(delta < 0 ? hasPrevious() : hasNext()); };
@@ -261,7 +238,6 @@ export function stepButton(delta, signal, cls = 'button skip') {
     onChange(paint, signal);
     return b;
 }
-/** Adds to what is known of track `key` (tags and artwork arrive separately), never replaces it. */
 export function setTrackInfo(key, info) {
     knownInfo.set(key, { ...knownInfo.get(key), ...info });
     if (!track || track.key !== key)
@@ -270,8 +246,7 @@ export function setTrackInfo(key, info) {
     syncMediaSession();
     emit();
 }
-const knownInfo = new Map(); // tags can arrive before the track is loaded
-/** False on iPhone and iPad (iPadOS reports itself as a Mac with touch). */
+const knownInfo = new Map();
 export function lockScreenTrackSkips(nav) {
     const ios = /iPhone|iPad|iPod/.test(nav.userAgent) || (/Mac/.test(nav.platform || '') && (nav.maxTouchPoints || 0) > 1);
     return !ios;
@@ -279,14 +254,12 @@ export function lockScreenTrackSkips(nav) {
 function syncMediaSession() {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined')
         return;
-    // The lock screen only shows skip buttons that have a handler.
-    // why: docs/decisions/2026-11-30-web-audio-player.md, "Decision" (iOS: a track handler freezes the scrubber)
     const tracks = lockScreenTrackSkips(navigator);
     try {
         navigator.mediaSession.setActionHandler('nexttrack', tracks && hasNext() ? () => { step(1); } : null);
         navigator.mediaSession.setActionHandler('previoustrack', tracks && hasPrevious() ? () => { step(-1); } : null);
     }
-    catch { /* not supported here */ }
+    catch { }
     if (!track) {
         navigator.mediaSession.metadata = null;
         return;
@@ -295,10 +268,9 @@ function syncMediaSession() {
         title: track.tagTitle || track.title,
         artist: track.artist || '',
         album: track.album || '',
-        // No cover in the file: the lock screen gets the dithered picture of the sound (once peaks are known).
         artwork: track.artwork?.length ? track.artwork : track.peaks?.length ? [{ src: waveformPlateUrl(track.key, track.peaks), sizes: '256x256', type: 'image/png' }] : [],
     });
-    syncPosition(); // new metadata can reset the OS's timeline (Windows does); say where we are again
+    syncPosition();
 }
 if ('mediaSession' in navigator) {
     const handlers = {
@@ -306,8 +278,6 @@ if ('mediaSession' in navigator) {
         pause: () => audio.pause(),
         seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d?.seekOffset || 10)); },
         seekforward: (d) => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + (d?.seekOffset || 10)); },
-        // Report the dragged-to time, not audio.currentTime: on iOS that reads the old time until the
-        // seek lands, snapping the scrubber back.
         seekto: (d) => {
             if (!d || !Number.isFinite(d.seekTime))
                 return;
@@ -323,20 +293,16 @@ if ('mediaSession' in navigator) {
         try {
             navigator.mediaSession.setActionHandler(name, fn);
         }
-        catch { /* not supported here */ }
+        catch { }
     }
 }
-// iOS only draws a draggable scrubber on the lock screen once it is told the duration and position.
 let lastPosSync = 0;
 function syncPosition(position = audio.currentTime) {
     if (!('mediaSession' in navigator))
         return;
-    // Said outright: left to guess, the lock screen can show playing while paused and run the time on.
     navigator.mediaSession.playbackState = !track ? 'none' : audio.paused ? 'paused' : 'playing';
     if (!navigator.mediaSession.setPositionState)
         return;
-    // The element can report Infinity or NaN for a while, and the OS only draws a timeline for a
-    // finite duration: fall back to the one the server measured.
     const d = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (track?.duration ?? NaN);
     try {
         if (!track || !Number.isFinite(d) || d <= 0) {
@@ -353,7 +319,6 @@ function syncPosition(position = audio.currentTime) {
         console.warn('[media] setPositionState refused', { d, position, e });
     }
 }
-// For triage: run `stemmaMedia()` in the browser console while a track plays.
 window.stemmaMedia = () => ({
     duration: audio.duration, trackDuration: track?.duration, seekable: audio.seekable.length ? [audio.seekable.start(0), audio.seekable.end(0)] : [],
     currentTime: audio.currentTime, paused: audio.paused, rate: audio.playbackRate, src: audio.currentSrc, inDom: audio.isConnected,
@@ -362,7 +327,6 @@ window.stemmaMedia = () => ({
 for (const ev of ['loadedmetadata', 'durationchange', 'canplay', 'playing', 'play', 'pause', 'seeked', 'ratechange', 'emptied']) {
     audio.addEventListener(ev, () => syncPosition());
 }
-// Re-sync now and then so the lock screen can't drift.
 audio.addEventListener('timeupdate', () => {
     const now = Date.now();
     if (now - lastPosSync > 5000) {

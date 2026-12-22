@@ -1,4 +1,4 @@
-import { h, clear, fmtDate, whenClosed } from './dom.js';
+import { h, clear, fmtDate, openDialog } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import type { AccountRow, SigninHome, DeviceToken, Invite, Renamed, NodeAddress, PasskeyAvailable, PasskeyRow, Reach, SignedIn } from './model.js';
@@ -83,9 +83,7 @@ function showInvite({ user, token, addresses }: Invite) {
     h('p', { class: 'muted' }, 'send this to them privately. it works once and expires in 7 days. they choose their own password.'),
     linkBox(token, addresses || []),
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
 }
 
 export async function usersView(root: HTMLElement, me: string, rerender: () => void) {
@@ -224,9 +222,7 @@ export async function passkeysDialog() {
     h('div', { class: 'row end' },
       passkeysSupported() ? addBtn : null,
       h('button', { class: 'button', onclick: () => dialog.close() }, 'done'))));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
 
   const when = (ts: number | null | undefined) => (ts ? fmtDate(ts) : 'never');
   async function load() {
@@ -296,9 +292,7 @@ export async function devicesDialog() {
       h('code', null, `stemma login ${location.origin}`), ' on it. revoking signs that device out immediately.'),
     body,
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
 
   const when = (ts: number | null | undefined) => (ts ? fmtDate(ts) : 'never');
   async function load() {

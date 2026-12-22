@@ -1,9 +1,10 @@
 // Read-only except the limit (admin), which only decides what new data is accepted; nothing
 // already stored is ever removed from here.
 import { machineAdmin } from './instance.js';
-import { h, clear, windowBox, whenClosed, fmtBytes, plural } from './dom.js';
+import { h, clear, windowBox, fmtBytes, plural } from './dom.js';
 import { get, post, urls } from './api.js';
-import { hashFor, deleteDialog } from './project.js';
+import { deleteDialog } from './projectdialogs.js';
+import { hashFor } from './projecttypes.js';
 import { deviceCacheWindow } from './devicecache.js';
 import { ago } from './ago.js';
 import { activityWords, asciiBar, getNodes } from './jobs.js';
@@ -34,7 +35,7 @@ export async function storageView(root: HTMLElement, role: Role) {
   if (admin) body.push(await previewCacheWindow(() => storageView(root, role)));
   if (role === 'admin' && !admin) body.push(h('p', { class: 'muted storage-elsewhere' }, 'the node’s drive limit and preview cache are changed at the node’s own computer.'));
   body.push(await deviceCacheWindow(() => storageView(root, role)));
-  body.push(windowBox('projects', [projectTable(rows, info, nodes, role, () => storageView(root, role))], 'storage-table'));
+  body.push(windowBox('projects', [projectTable(rows, info, nodes, () => storageView(root, role))], 'storage-table'));
   root.append(...body);
 }
 
@@ -174,7 +175,7 @@ function nodeChips(nodes: Nodes, project: string) {
   return chips;
 }
 
-function projectTable(rows: ProjectStorage[], info: ProjectInfo, nodes: Nodes, role: Role, refresh: Refresh) {
+function projectTable(rows: ProjectStorage[], info: ProjectInfo, nodes: Nodes, refresh: Refresh) {
   if (!rows.length) return h('p', { class: 'muted' }, 'no projects yet.');
   const head = ['project', 'size', 'only here', 'shared', 'lines', ...(nodes ? ['nodes'] : []), ''];
   const tr = (p: ProjectStorage) => {
@@ -206,7 +207,7 @@ function actions(p: ProjectStorage, i: Project | undefined, refresh: Refresh) {
       e.target.disabled = true;
       try { await post(urls.archive(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(errorText(err)); }
     } }, 'archive…'));
-    out.push(h('button', { class: 'button small danger', type: 'button', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete…'));
+    out.push(h('button', { class: 'button small danger', type: 'button', onclick: () => deleteDialog(p.name, refresh) }, 'delete…'));
   }
   return h('span', { class: 'row wrap' }, out);
 }

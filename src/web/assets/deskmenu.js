@@ -24,12 +24,10 @@ export function fileMenuItems(s, act) {
             out.push(menuItem('edit text…', () => act.editText(one.path)));
         if (one.origin)
             out.push(menuItem('download', () => act.download(one.path)));
-        // From the saved file, so not one with a pending text edit.
         if (one.origin && one.state !== 'edited' && convertible(one.kind, one.origin)) {
             out.push(...CONVERT_FORMATS.filter((f) => !alreadyIs(one.origin, f)).map((f) => menuItem(`convert to ${f}…`, () => act.convert(one, f))));
         }
     }
-    // Only a folder the saved version already has: one made or moved in this session has no zip yet.
     if (one.isDir && one.state === '')
         out.push(menuItem('download as .zip', () => act.download(one.path)));
     if (one.isDir && s.canEdit) {

@@ -1,15 +1,10 @@
-// In client mode a track plays from the linked folder when it holds the same bytes (content hash,
-// src/client/localcopy.rs), else from the node. The check gets five seconds.
 import { h } from './dom.js';
 import { get, raw } from './api.js';
 import { instance } from './instance.js';
 const CHECK_TIMEOUT_MS = 5000;
 const TOAST_MS = 7000;
-// Which of a project's files are kept here, asked once in a while rather than on every folder.
 const PRESENT_TTL_MS = 30_000;
 const present = new Map();
-// What browsers can play from the original file, by extension. Formats only some browsers play are
-// asked about (AIFF is Safari's); the rest go through the node's compressed copy as before.
 const TYPES = {
     wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac', m4a: 'audio/mp4', aac: 'audio/mp4',
     ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', aif: 'audio/aiff', aiff: 'audio/aiff',
@@ -23,7 +18,6 @@ function playable(path) {
 }
 const enc = (o) => new URLSearchParams(o).toString();
 const params = (w) => enc({ project: w.project, path: w.path, hash: w.hash, size: String(w.size), snapshot: w.snapshot });
-/** null: play from the node. A copy that should have been here and was not says so in a toast. */
 export async function localSource(w) {
     if (!playsFromFolders() || !playable(w.path))
         return null;
@@ -54,7 +48,6 @@ export async function localSource(w) {
     }
     if (r.found)
         return `/api/local/play?${params(w)}`;
-    // The folder no longer holds what the marks last said, perhaps: ask again next time.
     present.delete(w.project);
     if (r.reason === 'not-linked' || (w.pinned && !r.synced_here))
         return null;
@@ -69,7 +62,6 @@ function playToast(text) {
     document.body.append(toast);
     setTimeout(() => toast.remove(), TOAST_MS);
 }
-/** null when no folder follows it. */
 export function keptHere(project) {
     if (!playsFromFolders())
         return Promise.resolve(null);

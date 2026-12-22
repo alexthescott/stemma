@@ -1,7 +1,5 @@
-// Lines arrive at the node as copies named line@you; nothing of theirs moves. The preview sends
-// nothing.
 import { machineAdmin } from './instance.js';
-import { h, whenClosed, fmtBytes, plural } from './dom.js';
+import { h, openDialog, fmtBytes, plural } from './dom.js';
 import { get } from './api.js';
 import { runJob, getNodes, nodeUrls } from './jobs.js';
 import { enc, errorText } from './util.js';
@@ -22,9 +20,7 @@ async function pushTargets(project) {
 export function openPushDialog({ project, peer = null, lines = null, onDone }) {
     const body = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'looking for nodes that accept pushes…'));
     const dialog = h('dialog', { class: 'push-dialog' }, h('h2', null, `push “${project}”`), body);
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
     const close = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'close');
     const error = h('p', { class: 'error', role: 'alert' });
     (async () => {
@@ -120,7 +116,6 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }) {
         body.replaceChildren(h('p', { class: 'muted' }, 'pushing sends whole versions. it adds copies on the other node and never moves or merges anything there.'), h('label', null, 'send to', who), h('fieldset', { class: 'lines-pick' }, h('legend', null, 'lines'), ...boxes), out, error, h('div', { class: 'row end' }, close, previewBtn, sendBtn));
     }
 }
-/** The "push…" button for a project page, for an admin at the node's computer only (node actions are theirs). */
 export async function pushButton(project, onDone, line = null) {
     let me;
     try {

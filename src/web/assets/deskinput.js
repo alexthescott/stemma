@@ -1,4 +1,3 @@
-// Handlers only decide what the person meant and call a command (deskcommands.ts).
 import { clipboard } from './deskstate.js';
 import { navIndex, rangeBetween, typedSoFar } from './deskplan.js';
 import { attachLongPress, attachRubberBand } from './deskgestures.js';
@@ -101,7 +100,6 @@ export function attachInput(d) {
     });
     const ours = (e) => e.dataTransfer && [...e.dataTransfer.types].includes(MIME);
     const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-    /** Makes `node` (a folder tile, a breadcrumb, the surface) accept dropped d.items for folder `dir`. */
     function armDropTarget(node, dir) {
         node.addEventListener('dragover', (e) => {
             if (!canEdit)
@@ -142,12 +140,11 @@ export function attachInput(d) {
             }
             else if (hasFiles(e) && ctx.upload) {
                 e.preventDefault();
-                e.stopPropagation(); // not the page-wide "upload a new version" drop
+                e.stopPropagation();
                 ctx.upload(dir, e.dataTransfer);
             }
         });
     }
-    // The surface itself means "this folder"; folder tiles arm themselves as they are made.
     armDropTarget(surface, ctx.dir);
     surface.addEventListener('keydown', (e) => {
         if (e.target.closest('input,textarea') || d.renaming)
@@ -248,7 +245,7 @@ export function attachInput(d) {
             pending.set(pending.ops.slice(0, -1));
         }
         else if (!mod && !e.altKey && k.length === 1) {
-            e.preventDefault(); // claimed, so dock.ts's player keys (j/k/l) skip it
+            e.preventDefault();
             const now = Date.now();
             d.typed = typedSoFar(d.typed, d.typedAt, k, now);
             d.typedAt = now;

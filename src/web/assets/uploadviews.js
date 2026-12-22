@@ -27,7 +27,6 @@ export function applyNameChoice(state, choice) {
     }
     state.namePlan = null;
 }
-/** Nothing that arrived is sent twice, unless the node lost the upload, when a retry starts afresh. */
 export function failuresView(state, onRetry, onDiscard) {
     const n = state.failures.length;
     return h('div', { class: 'error-box' }, h('strong', null, state.lost ? 'the node lost this upload' : `${plural(n, 'file')} didn\u2019t upload`), h('p', { class: 'muted' }, state.lost
@@ -49,7 +48,6 @@ export function summaryView(s) {
         parts.push(`${s.removed} removed`);
     if (s.unchanged)
         parts.push(`${s.unchanged} unchanged`);
-    // Build through h(): Element.append(null) would add the literal text "null".
     const view = [h('div', null, h('p', { class: 'summary-line' }, parts.length ? parts.join(' · ') : 'nothing to upload yet'), s.stripped_root && h('p', { class: 'muted' }, `using the contents of “${s.stripped_root}”.`), s.skipped ? h('p', { class: 'muted' }, `${plural(s.skipped, 'junk file')} skipped (.DS_Store, Backup folders, …).`) : null, list('new files', s.examples.added, s.added), list('changed files', s.examples.modified, s.modified), list('removed files', s.examples.removed, s.removed), s.warnings.map((w) => h('p', { class: 'muted' }, w)))];
     const issues = s.problems;
     if (issues.length) {
@@ -60,7 +58,6 @@ export function summaryView(s) {
     }
     return view;
 }
-/** Adds " 2", " 3"... when the name is taken; resolves with the name it got. */
 export async function createProjectNamed(base) {
     if (!base)
         throw new ApiError(400, 'give the project a name');

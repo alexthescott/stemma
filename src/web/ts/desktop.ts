@@ -48,7 +48,6 @@ export interface FileDesktopContext {
   viewChanged?: (staged: Tree) => void;
 }
 export type FileDesktop = ReturnType<typeof fileDesktop>;
-type MoveOp = Extract<EditOp, { to: string }>;
 
 
 /** `ref`: the full snapshot id. `viewed`: the file open in the viewer, if any. `edit` null means
@@ -286,7 +285,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
 
   const commands = makeCommands(desk);
   const {
-    open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, moveTo, copyTo,
+    open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate,
     movePicker, startRename, canEditText, editText, openInfo, download, convert,
   } = commands;
 

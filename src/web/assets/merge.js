@@ -1,6 +1,4 @@
-// Nothing changes until the person presses merge, which makes one new version. This file holds
-// the dialog's state; mergeviews.ts draws each step.
-import { h, clear, whenClosed } from './dom.js';
+import { h, clear, openDialog } from './dom.js';
 import { get, post, mergeUrls } from './api.js';
 import { errorText } from './util.js';
 import { btn, decideView, doneView, previewView } from './mergeviews.js';
@@ -9,20 +7,18 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
     let step = 'preview';
     let preview = null;
     let result = null;
-    let current = 0; // the conflict being decided
-    let undone = null; // the line the merged result was kept on, after an undo
+    let current = 0;
+    let undone = null;
     const choices = new Map();
     const from = h('select', { 'aria-label': 'Merge from', onchange: () => load() }, sources.map((l) => h('option', { value: l, selected: l === preselect }, l)));
     const body = h('div', { class: 'stack merge-body' });
     const error = h('p', { class: 'error', role: 'alert' });
     const note = h('input', { type: 'text', 'aria-label': 'Message', placeholder: '' });
     const dialog = h('dialog', { class: 'wide merge-flow' }, h('div', { class: 'stack' }, body, error));
-    whenClosed(dialog, () => {
+    openDialog(dialog, () => {
         if (result)
-            onDone?.(into); // the page behind shows the merged line, however the dialog was left
+            onDone?.(into);
     });
-    document.body.append(dialog);
-    dialog.showModal();
     const close = () => dialog.close();
     function render() {
         clear(body);

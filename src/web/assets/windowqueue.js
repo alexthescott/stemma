@@ -1,18 +1,14 @@
-// Loads only what is near the viewport, nearest first, a couple at a time; items that scroll away
-// are cancelled and results sit in a small LRU cache, so cost stays fixed however fast you scroll.
 export class WindowLoader {
-    /** `load` should reject with an AbortError when aborted. `capacity`: finished results kept (LRU). */
     constructor({ load, concurrency = 2, capacity = 48 }) {
         this.load = load;
         this.concurrency = concurrency;
         this.capacity = capacity;
         this.wanted = new Map();
         this.inflight = new Map();
-        this.cache = new Map(); // key -> value, oldest first
-        this.failed = new Set(); // keys that failed: not retried until stop()
+        this.cache = new Map();
+        this.failed = new Set();
         this.stopped = false;
     }
-    /** Counts as a use. */
     peek(key) {
         if (!this.cache.has(key))
             return undefined;
@@ -26,7 +22,6 @@ export class WindowLoader {
         this.cache.set(key, value);
         this.#evict();
     }
-    /** Lower distance loads first. */
     setWanted(items) {
         this.stopped = false;
         this.wanted = new Map(items.map((i) => [i.key, { ctx: i.ctx, distance: i.distance }]));
@@ -66,7 +61,7 @@ export class WindowLoader {
             this.inflight.set(item.key, ctl);
             this.load(item.ctx, ctl.signal).then((value) => {
                 if (this.inflight.get(item.key) !== ctl)
-                    return; // cancelled meanwhile
+                    return;
                 this.inflight.delete(item.key);
                 this.remember(item.key, value);
                 this.#pump();
@@ -80,8 +75,6 @@ export class WindowLoader {
             });
         }
     }
-    // Keep the cache within capacity: the least recently used go first, but never something the
-    // window still wants (unless the window alone is bigger than the cache; then the farthest goes).
     #evict() {
         while (this.cache.size > this.capacity) {
             let victim;

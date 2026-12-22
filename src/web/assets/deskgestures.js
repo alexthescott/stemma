@@ -1,8 +1,6 @@
 import { h } from './dom.js';
 const LONG_PRESS_MS = 550;
 const DRAG_THRESHOLD_PX = 4;
-/** For touch screens, where there is no right button. `node` is the pressed `.item`, or null for
-  *  empty space. */
 export function attachLongPress(surface, onPress) {
     let timer = null;
     const cancel = () => { clearTimeout(timer); timer = null; };
@@ -16,12 +14,10 @@ export function attachLongPress(surface, onPress) {
     for (const type of ['pointerup', 'pointercancel', 'pointermove'])
         surface.addEventListener(type, cancel);
 }
-/** The menu a long press opens is under the finger, and lifting it can still send a click: without
- *  this that click chose the menu item it landed on. Only the click that ends this press is eaten. */
 function swallowNextClick() {
     const eat = (c) => { c.preventDefault(); c.stopPropagation(); done(); };
     const done = () => { window.removeEventListener('click', eat, true); window.removeEventListener('pointerdown', later, true); };
-    const later = () => setTimeout(done, 0); // a new touch: its own click is a real one
+    const later = () => setTimeout(done, 0);
     window.addEventListener('click', eat, true);
     window.addEventListener('pointerdown', later, true);
     setTimeout(done, 1500);
@@ -30,7 +26,6 @@ const rectOf = (a, b) => ({
     x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x), y1: Math.min(a.y, b.y), y2: Math.max(a.y, b.y),
 });
 const overlaps = (r, box) => r.left < box.x2 && r.right > box.x1 && r.top < box.y2 && r.bottom > box.y1;
-/** `onClickAway()` runs when the pointer never moved (a plain click on empty space). */
 export function attachRubberBand(surface, { selected, getItems, paint, onClickAway }) {
     surface.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('.item,.colhead,input'))

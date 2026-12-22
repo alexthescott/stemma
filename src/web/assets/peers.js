@@ -1,11 +1,10 @@
-// Nothing here changes a line without a click.
 import { afterPull, peerSyncStatus, pullFinished, pullProject } from './jobs.js';
 import { h } from './dom.js';
-import { get, post, urls } from './api.js';
+import { post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
-import { errorText, poll } from './util.js';
+import { errorText } from './util.js';
 export const remoteOf = (detail, line) => detail.lines.find((l) => l.name === line)?.remote || null;
-function describe(remote, line) {
+function describe(remote) {
     const who = remote.peer || 'another node';
     const mine = remote.local;
     switch (remote.state) {
@@ -48,9 +47,8 @@ export function peerBanner({ project, detail, line, lineNames, me, onDone }) {
             },
         }, `make a line \u201c${remote.line}\u201d from this`));
     }
-    return h('div', { class: 'peer-note' }, h('p', null, h('span', { class: 'badge' }, `@${remote.peer || 'peer'}`), ' ', describe(remote, line)), h('div', { class: 'row wrap' }, actions), error);
+    return h('div', { class: 'peer-note' }, h('p', null, h('span', { class: 'badge' }, `@${remote.peer || 'peer'}`), ' ', describe(remote)), h('div', { class: 'row wrap' }, actions), error);
 }
-// "Sync now": pull from the nodes this project was copied from, then refresh.
 export async function syncNowButton(project, detail, onDone) {
     if (!detail.lines.some((l) => l.remote))
         return null;

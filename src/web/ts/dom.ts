@@ -131,3 +131,29 @@ export function nameHash(name: string) {
   for (const ch of name) n = Math.imul(n ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
   return n;
 }
+
+/** Shows `dialog` over the page, named by its heading, and takes it out of the page once closed. */
+export function openDialog(dialog: HTMLDialogElement, then?: () => unknown) {
+  const title = dialog.querySelector('h2');
+  if (title && !dialog.hasAttribute('aria-label')) {
+    title.id ||= `dialog-title-${++dialogs}`;
+    dialog.setAttribute('aria-labelledby', title.id);
+  }
+  whenClosed(dialog, then);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+let dialogs = 0;
+
+/** Keeps Tab inside a layer that is not a `<dialog>` (those do it themselves). */
+export function keepFocusIn(layer: HTMLElement) {
+  layer.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const stops = [...layer.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex="0"]')]
+      .filter((el) => !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0);
+    if (!stops.length) return;
+    const last = stops[stops.length - 1];
+    const at = document.activeElement;
+    if (e.shiftKey ? at === stops[0] : at === last) { e.preventDefault(); (e.shiftKey ? last : stops[0]).focus(); }
+  });
+}

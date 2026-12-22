@@ -5,7 +5,7 @@ import { ago } from './ago.js';
 import { activityWords, getNodes, unpair, nodeUrls } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
-import { hashFor } from './project.js';
+import { hashFor } from './projecttypes.js';
 import type { KeyExport, NodeInviteCode, NodesOverview, Peer, PeerRemote, ThisNode } from './model.js';
 import { FormError, errorText } from './util.js';
 

@@ -1,11 +1,6 @@
-// Pure, tested with Node. Draws the viewed line, its diverged copies and the RECENT_LINES most
-// recently touched; every other line is folded to a marker where it branched off.
 import { simplifyHistory } from './graphlayout.js';
 export const RECENT_LINES = 2;
-/** A copy of `current` from another node that has versions `current` lacks, and the reverse. */
 export const divergedFrom = (l, current) => !!l.remote && l.remote.local === current && l.remote.state === 'diverged';
-/** Each line claims its head and the first parents below it until one is already claimed; the
-  *  viewed line claims first, then lines by newest head. A version reached only through a merge has no line. */
 export function lineOwners(versions, lines, current) {
     const byId = new Map(versions.map((v) => [v.id, v]));
     const time = (l) => (l.head && byId.get(l.head)?.timestamp) || 0;
@@ -44,11 +39,9 @@ export function foldRail(versions, owner, shown, lines) {
         if (shown.has(l.name) || !l.head || !byId.has(l.head))
             continue;
         folded.push(l.name);
-        // Down the line's own versions to the first one it does not own: that is where it branched off.
         let id = l.head;
         while (id && byId.has(id) && owner.get(id) === l.name)
             id = byId.get(id).parents[0];
-        // A line that branched off another folded line hangs its marker on the nearest drawn version.
         while (id && byId.has(id) && !keep.has(id))
             id = byId.get(id).parents[0];
         if (id && keep.has(id)) {

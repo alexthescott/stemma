@@ -1,7 +1,9 @@
 import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash } from './dom.js';
 import { get, post, login, urls } from './api.js';
-import { hashFor, deleteDialog } from './project.js';
-import { openUploadDialog, claimUploadContext, collectPicked } from './upload.js';
+import { deleteDialog } from './projectdialogs.js';
+import { hashFor } from './projecttypes.js';
+import { collectPicked } from './uploadpick.js';
+import { openUploadDialog, claimUploadContext } from './upload.js';
 import { localLook, followsFrom, followLine } from './localfolders.js';
 import { summarize } from './syncsummary.js';
 import { knownNames, rememberName } from './knownnames.js';
@@ -18,7 +20,6 @@ export function loginView(root, signedIn) {
     const name = h('input', { type: 'text', name: 'name', autocomplete: 'username', required: true, autofocus: true });
     const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
     const submit = h('button', { class: 'button primary', type: 'submit' }, 'log in');
-    // Shown only once the server confirms someone has a passkey for this address.
     const passkey = h('button', { class: 'button', type: 'button', hidden: true, onclick: async () => {
             error.textContent = '';
             passkey.disabled = true;
@@ -66,11 +67,8 @@ export function loginView(root, signedIn) {
 function card(p, follows, folders, refresh) {
     const main = p.lines.find((l) => l.name === 'main');
     const lines = `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}`;
-    // A 1-bit dithered plate, picked by name so each project keeps its own.
     const n = nameHash(p.name);
     const art = h('span', { class: 'card-art', 'aria-hidden': 'true', 'data-art': String(n % 4), 'data-flip': String((n >>> 2) & 1), 'data-tint': String(((n >>> 3) & 3) === 0 ? 1 : 0) });
-    // The project's own Chladni plate, from the seed the server keeps for it; the name-picked plate
-    // above stays only for a server too old to send one.
     if (p.plate != null) {
         delete art.dataset.art;
         delete art.dataset.flip;
@@ -78,13 +76,10 @@ function card(p, follows, folders, refresh) {
         art.dataset.tint = plateParams(p.plate).tint ? '1' : '0';
         art.style.setProperty('--plate', `url("${plateUrl(p.plate)}")`);
     }
-    // Their own photo, dithered by the server, replaces the built-in plate. `?v=` busts the cache on change.
     if (p.cover) {
         art.dataset.cover = '1';
-        // Quoted: an unquoted url() is invalid CSS for a name like "Mix (remix)", and the cover silently vanishes.
         art.style.setProperty('--cover', `url("${urls.cover(p.name, p.cover)}")`);
     }
-    // Right-click opens the same folder menu as the ⋯ button.
     const oncontextmenu = (e) => {
         e.preventDefault();
         openMoveMenu(p, folders, { x: e.clientX, y: e.clientY }, e.currentTarget, refresh);
@@ -100,25 +95,21 @@ function ownerLine(p) {
 export async function projectsView(root) {
     const setUploadContext = claimUploadContext();
     const [{ projects, folders = [] }, look] = await Promise.all([get('/api/projects'), localLook()]);
-    const refresh = () => { void projectsView(root); };
+    const refresh = () => { if (root.isConnected)
+        void projectsView(root); };
     const follows = followsFrom(look);
     const sum = summarize(look?.folders || [], look?.checked_at);
     const summary = sum.total ? h('p', { class: `muted ls-summary${sum.attention ? ' attention' : ''}`, role: 'status' }, h('a', { href: '#/folders' }, sum.text)) : null;
-    // The first visit after the node starts has no look yet; one is under way, so ask again shortly.
     if (look && !look.checked_at)
         waitForLook(root);
     clear(root);
     const onDone = (_line, project) => { location.hash = hashFor(project); };
-    // Dropping a folder anywhere on this page starts a project from it.
     setUploadContext({ newProject: true, line: 'main', onDone });
     const start = (items) => openUploadDialog({ onDone, items });
     const pickFolder = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: (e) => start(collectPicked(e.target.files)) });
     const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => start(collectPicked(e.target.files)) });
     const touch = matchMedia('(pointer: coarse)').matches;
-    // Closed until "add project" is pressed; with no projects yet it starts open so the page isn't blank.
-    const hero = h('section', { class: 'hero-drop', id: 'new-project', hidden: projects.length > 0 }, h('div', { class: 'hero-icon', 'aria-hidden': 'true' }, '\u2934'), h('div', { class: 'hero-text' }, h('h2', null, projects.length ? 'start something new' : 'drop a folder to begin'), h('p', { class: 'muted' }, h('span', { class: 'drag-hint' }, 'drag a folder (a daw session, an album, an art set) anywhere onto this page. '), h('span', { class: 'touch-hint' }, 'pick files or a .zip (an album, an art set). '), 'it becomes a project with its first version.')), h('div', { class: 'row wrap' }, 
-    // Touch browsers handle folder pickers poorly and can't drag, so files/.zip leads there.
-    h('button', { class: `button${touch ? '' : ' primary'}`, onclick: () => pickFolder.click() }, 'choose folder'), h('button', { class: `button${touch ? ' primary' : ''}`, onclick: () => pickFiles.click() }, 'files or .zip'), h('button', { class: 'button', onclick: () => newProjectDialog() }, 'empty project')), pickFolder, pickFiles);
+    const hero = h('section', { class: 'hero-drop', id: 'new-project', hidden: projects.length > 0 }, h('div', { class: 'hero-icon', 'aria-hidden': 'true' }, '\u2934'), h('div', { class: 'hero-text' }, h('h2', null, projects.length ? 'start something new' : 'drop a folder to begin'), h('p', { class: 'muted' }, h('span', { class: 'drag-hint' }, 'drag a folder (a daw session, an album, an art set) anywhere onto this page. '), h('span', { class: 'touch-hint' }, 'pick files or a .zip (an album, an art set). '), 'it becomes a project with its first version.')), h('div', { class: 'row wrap' }, h('button', { class: `button${touch ? '' : ' primary'}`, onclick: () => pickFolder.click() }, 'choose folder'), h('button', { class: `button${touch ? ' primary' : ''}`, onclick: () => pickFiles.click() }, 'files or .zip'), h('button', { class: 'button', onclick: () => newProjectDialog() }, 'empty project')), pickFolder, pickFiles);
     const addBtn = h('button', { type: 'button', class: 'button small', 'aria-controls': 'new-project', 'aria-expanded': 'false', onclick: () => {
             hero.hidden = !hero.hidden;
             addBtn.setAttribute('aria-expanded', String(!hero.hidden));
@@ -126,7 +117,6 @@ export async function projectsView(root) {
         } }, 'add project');
     const cardOf = (p) => card(p, follows, folders, refresh);
     const known = new Set(folders.map((f) => f.id));
-    // `#/?folder=<id>` opens one of the person's folders; an id that is gone shows the whole list.
     const openId = Number(new URLSearchParams(location.hash.split('?')[1] || '').get('folder'));
     const open = folders.find((f) => f.id === openId);
     if (open) {
@@ -150,7 +140,7 @@ export async function projectsView(root) {
         hero,
         tiles.length ? h('ul', { class: 'folder-list', 'aria-label': 'your folders' }, tiles) : null,
         loose.length ? list : null,
-        archived.length ? archivedSection(archived, () => projectsView(root)) : null
+        archived.length ? archivedSection(archived, refresh) : null
     ], 'library-win'));
 }
 function arrivingRows(rows) {
@@ -162,7 +152,6 @@ function arrivingRows(rows) {
             : h('span', { class: 'muted' }, 'waiting for the one before it'));
     }));
 }
-/** Admins only; others stop at the first answer. Draws the list again when the last arrives. */
 function watchArriving(root, box) {
     let had = false;
     pollUntil(2000, async () => {
@@ -181,7 +170,6 @@ function watchArriving(root, box) {
         return false;
     });
 }
-/** A few tries, never forever. */
 function waitForLook(root) {
     let tries = 0;
     pollUntil(1000, async () => {
@@ -195,7 +183,6 @@ function waitForLook(root) {
         return false;
     });
 }
-// Hidden from the list; history and files are kept.
 function archivedSection(archived, refresh) {
     const row = (p) => h('li', { class: 'archived-row' }, h('span', { class: 'fname' }, p.name), h('span', { class: 'muted' }, `archived ${fmtDate(p.archived_at)}`), p.access === 'owner' && h('span', { class: 'row' }, h('button', { class: 'button small', onclick: async (e) => {
             e.target.disabled = true;
@@ -207,7 +194,7 @@ function archivedSection(archived, refresh) {
                 e.target.disabled = false;
                 alert(errorText(err));
             }
-        } }, 'restore'), h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
+        } }, 'restore'), h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, refresh) }, 'delete permanently\u2026')));
     return h('details', { class: 'archived' }, h('summary', null, `archived (${archived.length})`), h('ul', { class: 'archived-list' }, archived.map(row)));
 }
 function newProjectDialog() {

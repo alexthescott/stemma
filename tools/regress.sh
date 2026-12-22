@@ -25,11 +25,17 @@ PY=""
 for c in python3 python py; do "$c" -c 'import sys' >/dev/null 2>&1 && { PY="$c"; break; }; done
 [[ -n "$PY" ]] || PY=python3 # let the stage fail and say so
 
+SKIP=77 # what a stage returns when it could not run here
 stage() { # name, command...
   local name="$1"; shift
   local log="$LOGDIR/${name// /_}.log"
   local t0=$SECONDS
-  if "$@" >"$log" 2>&1; then
+  local rc=0
+  "$@" >"$log" 2>&1 || rc=$?
+  if ((rc == SKIP)); then
+    printf 'SKIP  %-28s %s\n' "$name" "$(tail -n 1 "$log")"
+    results+=("{\"stage\":\"$name\",\"status\":\"skip\",\"seconds\":$((SECONDS - t0)),\"log\":\"$log\"}")
+  elif ((rc == 0)); then
     printf 'PASS  %-28s %ss\n' "$name" "$((SECONDS - t0))"
     results+=("{\"stage\":\"$name\",\"status\":\"pass\",\"seconds\":$((SECONDS - t0)),\"log\":\"$log\"}")
   else
@@ -55,7 +61,7 @@ ts_build() {
 # (`cargo install cargo-audit --locked`) and fetches the advisory list, so it is skipped, loudly,
 # on a machine without the tool; an offline run is told apart from a real finding by its message.
 advisories() {
-  command -v cargo-audit >/dev/null || { echo "SKIPPED: cargo-audit is not installed"; return 0; }
+  command -v cargo-audit >/dev/null || { echo "cargo-audit is not installed"; return "$SKIP"; }
   cargo audit --deny warnings --deny unsound --deny yanked 2>&1 && return 0
   return 1
 }
@@ -74,7 +80,8 @@ stage "clippy"         cargo clippy --all-targets -- -D warnings
 stage "tests"          cargo test --all-targets
 stage "typescript"     ts_build
 stage "js syntax"      js_syntax
-stage "web unit"       node tools/web_unit.mjs
+web_unit() { node tools/web_unit.mjs && node --test tests/ui/*.test.mjs; }
+stage "web unit"       web_unit
 stage "log checker"    env PYTHONDONTWRITEBYTECODE=1 "$PY" -m doctest tools/check_logs.py
 stage "comments"       comments
 if [[ "$mode" == "--full" || "$mode" == "--slow" ]]; then

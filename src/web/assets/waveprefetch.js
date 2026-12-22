@@ -1,9 +1,7 @@
-// The audio viewer reads this cache before going to the network.
 import { WindowLoader } from './windowqueue.js';
 import { poll } from './util.js';
 import { raw } from './api.js';
-const BUFFER_PX = 900; // about fifteen rows above and below the screen
-// 200 = ready, 202 = still being made (ask again), anything else = give up on this one.
+const BUFFER_PX = 900;
 async function pollWaveform(url, signal) {
     const res = await poll(() => raw(url, { signal }), (r) => r.status !== 202, { every: 1200, tries: 40, immediate: true, signal });
     if (!res)
@@ -12,12 +10,9 @@ async function pollWaveform(url, signal) {
         throw new Error(`no waveform (${res.status})`);
     return res;
 }
-// Waveform only. The playback copy is deliberately not touched: asking for it makes the server
-// transcode, which is only worth doing for a file you open.
 async function loadWave({ url }, signal) {
     return asWaveform(await (await pollWaveform(url, signal)).json());
 }
-/** A waveform answer checked for shape, so a bad one fails here rather than inside the drawing. */
 export function asWaveform(data) {
     const w = data;
     if (!w || !Array.isArray(w.peaks) || !w.peaks.every((p) => typeof p === 'number') || typeof w.duration !== 'number') {
@@ -34,7 +29,6 @@ export function stopWatching() {
     stopObserving = () => { };
     loader.stop();
 }
-/** Replaces any earlier watch. */
 export function watchAudioRows(rows) {
     stopWatching();
     if (!rows.length || typeof IntersectionObserver === 'undefined')
@@ -64,7 +58,6 @@ export function watchAudioRows(rows) {
     }, { rootMargin: `${BUFFER_PX}px 0px` });
     for (const r of rows)
         io.observe(r.el);
-    // Scrolling changes which rows are nearest the middle even when none enter or leave the window.
     window.addEventListener('scroll', schedule, { passive: true });
     stopObserving = () => {
         io.disconnect();

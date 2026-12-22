@@ -1,5 +1,3 @@
-// Rules mirror src/repo/edit.rs, which does the saving: a move or copy never overwrites, a folder
-// can't go inside itself, nothing goes under a file, and emptying a folder leaves the folder.
 export const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 export const baseName = (p) => p.slice(p.lastIndexOf('/') + 1);
 export const join = (dir, name) => (dir ? `${dir}/${name}` : name);
@@ -9,7 +7,6 @@ export function splitName(name) {
     return i > 0 ? { stem: name.slice(0, i), ext: name.slice(i) } : { stem: name, ext: '' };
 }
 const RESERVED = new Set(['CON', 'PRN', 'AUX', 'NUL', ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`), ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`)]);
-/** null if usable; the same rules the server enforces. */
 export function nameProblem(name) {
     if (!name || !name.trim())
         return 'give it a name.';
@@ -17,7 +14,6 @@ export function nameProblem(name) {
         return 'that name is not allowed.';
     if (name.includes('/'))
         return 'A name can’t contain “/”.';
-    // eslint-disable-next-line no-control-regex
     if (/[\u0000-\u001f\u007f]/.test(name))
         return 'A name can’t contain control characters.';
     const bad = name.match(/[<>:"|?*\\]/);
@@ -34,7 +30,7 @@ export function nameProblem(name) {
 export class Tree {
     constructor(files = new Map(), dirs = new Set()) {
         this.files = files;
-        this.dirs = dirs; // folders that exist on their own (empty, or just made)
+        this.dirs = dirs;
     }
     clone() {
         const files = new Map();
@@ -54,7 +50,6 @@ export class Tree {
     }
     isDir(path) { return path === '' || this.dirs.has(path) || this.hasUnder(path); }
     exists(path) { return this.files.has(path) || this.isDir(path); }
-    /** Every folder path, implied ones included (not the root). */
     allDirs() {
         const out = new Set();
         const add = (p) => { for (let d = parentOf(p); d; d = parentOf(d))
@@ -83,12 +78,10 @@ export class Tree {
         if (p)
             this.dirs.add(p);
     }
-    /** Takes a file or folder (with everything in it) out; returns what was there. */
     take(path) {
         const files = [];
         const dirs = [];
         const f = this.files.get(path);
-        // A file has nothing under it.
         if (f) {
             this.files.delete(path);
             return { files: [f], dirs };
@@ -173,7 +166,7 @@ export class Tree {
                 for (const f of files) {
                     const next = { ...f, path: rebase(f.path) };
                     if (!moving)
-                        next.origin = f.origin; // a copy still points at the same stored content
+                        next.origin = f.origin;
                     this.files.set(next.path, next);
                 }
                 for (const d of dirs)
@@ -185,14 +178,12 @@ export class Tree {
         }
     }
 }
-/** The tree of a version, as the server lists it. Entries remember their own path as `origin`. */
 export function buildTree(entries, dirs = []) {
     const files = new Map();
     for (const e of entries)
         files.set(e.path, { ...e, origin: e.path, edited: false });
     return new Tree(files, new Set(dirs));
 }
-/** `base` is left untouched. Throws with a plain message if an op fails. */
 export function applyAll(base, ops) {
     const t = base.clone();
     ops.forEach((op, i) => {
@@ -205,7 +196,6 @@ export function applyAll(base, ops) {
     });
     return t;
 }
-/** Folders then files. `baseDirs`: the version's own folders, to tell new ones apart. */
 export function listDir(tree, dir, baseDirs) {
     const prefix = dir ? `${dir}/` : '';
     const dirs = new Map();
@@ -234,12 +224,10 @@ export function listDir(tree, dir, baseDirs) {
         if (d.startsWith(prefix))
             touch(d.slice(prefix.length).split('/')[0]);
     }
-    // A folder that wasn't in the version is new if nothing in it came from there, moved otherwise.
     for (const d of dirs.values())
         d.state = !baseDirs || baseDirs.has(d.path) ? '' : (d.hasOrigin ? 'moved' : 'new');
     return { dirs: [...dirs.values()], files };
 }
-/** "name", "name copy", "name copy 2"... the first one not taken in `dir` (case-insensitive). */
 export function uniqueName(tree, dir, name, suffix = '') {
     const taken = new Set();
     const prefix = dir ? `${dir}/` : '';
@@ -270,8 +258,6 @@ export function describeOp(op) {
     }
 }
 const touches = (op, path) => [op.path, op.from, op.to].some((p) => p && (p === path || within(p, path) || within(path, p)));
-/** Shared across page renders (opening a folder rebuilds the page) and kept in sessionStorage so a
-  *  reload keeps it; with storage blocked it lives in memory. */
 const stores = new Map();
 export function pendingFor(key) {
     let s = stores.get(key);
@@ -287,7 +273,7 @@ export function pendingFor(key) {
             message = raw.message || '';
         }
     }
-    catch { /* none, or unreadable */ }
+    catch { }
     const listeners = new Set();
     const persist = () => {
         try {
@@ -296,7 +282,7 @@ export function pendingFor(key) {
             else
                 sessionStorage.setItem(storeKey, JSON.stringify({ ops, message }));
         }
-        catch { /* too big for storage, or blocked: keep it in memory */ }
+        catch { }
     };
     const changed = () => { persist(); for (const fn of [...listeners])
         fn(); };
@@ -304,11 +290,9 @@ export function pendingFor(key) {
         get ops() { return ops; },
         get message() { return message; },
         set message(m) { message = m; persist(); },
-        /** The list with these added / this rename applied; nothing is changed yet. */
         withAdded(...more) {
             let next = ops;
             for (const op of more) {
-                // Writing a file again replaces the earlier write instead of stacking another on top.
                 const i = op.op === 'write' ? next.findIndex((o) => o.op === 'write' && o.path === op.path) : -1;
                 if (i !== -1 && !next.slice(i + 1).some((o) => touches(o, op.path)))
                     next = next.map((o, j) => (j === i ? op : o));
@@ -317,7 +301,6 @@ export function pendingFor(key) {
             }
             return next;
         },
-        /** Renaming something made in this same batch just changes the change, instead of piling on. */
         withRenamed(from, to) {
             const i = ops.findIndex((o) => (o.op === 'mkdir' || o.op === 'write' || o.op === 'converted') && o.path === from);
             if (i !== -1 && !ops.slice(i + 1).some((o) => touches(o, from))) {

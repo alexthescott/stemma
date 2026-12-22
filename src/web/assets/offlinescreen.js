@@ -1,10 +1,7 @@
-import { h } from './dom.js';
+import { h, keepFocusIn } from './dom.js';
 import { onConn, retryNow } from './conn.js';
 import { mouseStudy } from './mousestudy.js';
-// Fullscreen while the node can't be reached (docs/hosting.md, "Phones and installed apps: offline
-// use"). Not for a missing drive: the node answers then, and the banner says what to do.
 let el = null;
-/** `wanted` says whether this page has a node to miss (a sync-only server with none signed in doesn't). */
 export function startOfflineScreen(wanted) {
     if (el)
         return;
@@ -15,6 +12,7 @@ export function startOfflineScreen(wanted) {
     el = h('div', { class: 'offline-screen', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'offline-title', hidden: true }, canvas, h('div', { class: 'offline-card' }, h('h1', { id: 'offline-title', class: 'offline-title' }, 'the node is unreachable'), h('p', null, 'listings and previews already seen here are kept; changes wait until it answers. ', when), h('div', { class: 'offline-actions' }, retry, browse), h('p', { class: 'offline-credit' }, 'mouse study 02')));
     el.addEventListener('keydown', (e) => { if (e.key === 'Escape')
         browse.click(); });
+    keepFocusIn(el);
     document.body.append(el);
     let dismissed = false;
     let stop = null;

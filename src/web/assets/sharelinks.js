@@ -1,17 +1,12 @@
-// The owner's side of public share links (docs/decisions/2026-12-19-share-links.md): turn them on,
-// make one, revoke one. The address is shown once, when it is made: only its hash is kept.
-import { h, clear, whenClosed, fmtDate } from './dom.js';
+import { h, clear, openDialog, fmtDate } from './dom.js';
 import { get, post, del } from './api.js';
 import { errorText } from './util.js';
 const base = (project) => `/api/projects/${encodeURIComponent(project)}/shares`;
-/** `path`: one file of the newest version; absent for all of it. */
 export async function openPublicLinks(project, path) {
     const body = h('div', { class: 'stack' });
     const error = h('p', { class: 'error', role: 'alert' });
     const dialog = h('dialog', { class: 'wide public-links' }, h('div', { class: 'stack' }, h('h2', null, path ? `public link: ${path.split('/').pop()}` : `public link: ${project}`), body, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
     const fail = (e) => { error.textContent = errorText(e); };
     async function render(fresh) {
         error.textContent = '';
@@ -46,7 +41,7 @@ export async function openPublicLinks(project, path) {
         form.addEventListener('submit', (e) => {
             e.preventDefault();
             const make = form.querySelector('button[type=submit]');
-            make.disabled = true; // a second press would make a second link and lose the first address
+            make.disabled = true;
             post(base(project), { password: password.value, days: Number(days.value), allow_download: download.checked, ...(path ? { path } : {}) })
                 .then((r) => { void render(r.url); }, (err) => { make.disabled = false; fail(err); });
         });

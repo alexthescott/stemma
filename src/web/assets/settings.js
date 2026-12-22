@@ -1,4 +1,3 @@
-// The server validates every value (repo/prefs.rs) and computes text shades for custom colors.
 import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
 import { storageView } from './storage.js';
@@ -89,7 +88,6 @@ export async function settingsView(root, user, role = 'member', section = '') {
     }
     paint(prefs);
 }
-// A small, inert sample of the interface pinned to one theme, so both read side by side.
 function previewPane(theme) {
     const bars = Array.from({ length: 56 }, (_, i) => {
         const bar = h('span', { class: i < 21 ? 'played' : '' });
@@ -99,10 +97,6 @@ function previewPane(theme) {
     });
     return h('section', { class: `preview-pane force-${theme}` }, h('span', { class: 'pane-title' }, `┤ preview · ${theme} ├`), h('div', { class: 'stack', inert: true }, h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'button primary' }, 'save version'), h('button', { type: 'button', class: 'button' }, 'fork')), h('div', { class: 'mini-wave', 'aria-hidden': 'true' }, bars), h('div', { class: 'row wrap' }, h('span', { class: 'badge line' }, 'main'), h('span', { class: 'badge' }, 'faster'), h('span', null, h('span', { class: 'sig-text' }, '~'), ' vox_lead.wav  ', h('span', { class: 'sig-text' }, '+'), ' keys.flac')), h('p', { class: 'ascii-bar' }, 'ingest [', h('span', { class: 'sig-text' }, '██████▓▒░'), '░░░░] 52%'), ditherBand(25)));
 }
-// Nothing is checked until the button is pressed, and nothing is downloaded or installed: the
-// answer links to the release page.
-/** What a newer release brings and which file fits this computer. Stemma downloads nothing: the
- *  links are github.com addresses the browser opens. The notes are shown as plain text. */
 function newerRelease(r) {
     const link = (href, text) => /^https:\/\/github\.com\//.test(href)
         ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text) : null;
@@ -122,7 +116,6 @@ async function aboutBox(role) {
     const result = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite' });
     const version = status?.version ?? '';
     const kids = [h('p', null, `stemma ${version}`.trim())];
-    // AGPL-3.0 §13: a network service offers its users the source of the version they are using.
     const source = status?.source ?? '';
     if (/^https:\/\/github\.com\//.test(source)) {
         const tag = version ? `v${version}` : 'main';

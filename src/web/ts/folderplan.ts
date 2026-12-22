@@ -187,14 +187,18 @@ export async function planView(root: HTMLElement, dir: string, kind: string | nu
     clear(body);
     body.append(appliedWindow(done, dir));
   };
+  let asked = 0;
   async function draw() {
+    const mine = ++asked;
     let r: ApplyPlan;
     try { r = await post<ApplyPlan>(endpoint, { dir, choices, label }); } catch (e) {
+      if (mine !== asked) return;
       const busy = busyOf(e);
       if (!busy) throw e;
       showBusy(busy);
       return;
     }
+    if (mine !== asked || applying) return; // a later choice has its own plan on the way
     const open = r.unresolved.length;
     const go: HTMLButtonElement = h('button', { class: 'button primary', type: 'button', disabled: open > 0 ? true : null, onclick: () => act(go, err, applyNow) },
       open > 0 ? `choose for ${plural(open, 'file')} first` : 'apply this plan');

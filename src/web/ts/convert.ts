@@ -1,6 +1,6 @@
 // Converting a sound or video file to wav or mp3 on the node. The result waits there (12 hours)
 // to be downloaded or added to the project as a pending change; nothing is saved by converting.
-import { h, fmtBytes } from './dom.js';
+import { h, fmtBytes, whenClosed } from './dom.js';
 import { get, post } from './api.js';
 import { formDialog } from './formdialog.js';
 import { errorText, poll, enc } from './util.js';
@@ -58,7 +58,7 @@ export function openConvertDialog(o: ConvertOptions) {
       if (done && o.add?.(done.id, done.size ?? 0, done.name)) close();
     },
   });
-  form.dialog.addEventListener('close', () => stop.abort());
+  whenClosed(form.dialog, () => stop.abort());
 
   const show = (s: ConversionStatus) => {
     if (s.state === 'queued') line.textContent = 'waiting for another conversion to finish…';

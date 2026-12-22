@@ -1,5 +1,3 @@
-// Each person's own folders on the project list (docs/spec.md, "Project folders"). Nobody else
-// sees them; moving a project in or out changes nothing about the project.
 import { h } from './dom.js';
 import { post, del, urls } from './api.js';
 import { openMenu } from './contextmenu.js';
@@ -47,7 +45,6 @@ function deleteDialog(f, count, refresh) {
     });
 }
 const place = (project, folder) => post(urls.folder(project), { folder });
-/** One project's menu: which folder it sits in, and (for editors) a different picture. */
 export function openMoveMenu(p, folders, at, restore, refresh) {
     const go = (folder) => async () => {
         try {
@@ -75,13 +72,11 @@ export function openMoveMenu(p, folders, at, restore, refresh) {
             { label: 'no folder', checked: p.folder == null, onclick: go(null) },
             { sep: true },
             { label: 'new folder\u2026', onclick: () => newFolderDialog(refresh, (f) => place(p.name, f.id)) },
-            // A cover photo hides the generated picture, so there is nothing to change then.
             (p.access === 'owner' || p.access === 'editor') && !p.cover && { sep: true },
             (p.access === 'owner' || p.access === 'editor') && !p.cover && { label: 'new picture', hint: 'for everyone', onclick: reroll },
         ],
     });
 }
-/** A small button beside a project card that opens its menu. */
 export function moveButton(p, folders, refresh) {
     const b = h('button', { type: 'button', class: 'card-move', 'aria-label': `${p.name} actions`, 'aria-haspopup': 'menu', title: 'folder and picture' }, '\u22EF');
     b.addEventListener('click', (e) => {
@@ -93,13 +88,10 @@ export function moveButton(p, folders, refresh) {
 }
 export const folderHref = (id) => `#/?folder=${id}`;
 const counted = (n) => `${n} project${n === 1 ? '' : 's'}`;
-/** A 1-bit folder: a tab and a dithered body, drawn in CSS. */
 const glyph = () => h('span', { class: 'folder-glyph', 'aria-hidden': 'true' }, h('span', { class: 'folder-tab' }), h('span', { class: 'folder-body' }));
-/** A folder on the project list: smaller than a project card, and opens to its projects. */
 export function folderTile(f, count) {
     return h('li', null, h('a', { class: 'folder-tile', href: folderHref(f.id) }, glyph(), h('span', { class: 'folder-text' }, h('span', { class: 'folder-name' }, f.name), h('span', { class: 'muted' }, count ? counted(count) : 'empty'))));
 }
-/** The head of an open folder: the way back, its name, rename and delete. */
 export function folderHead(f, count, refresh) {
     return h('div', { class: 'folder-head' }, h('a', { class: 'folder-back', href: '#/' }, '\u2190 all projects'), h('div', { class: 'page-head' }, h('h1', { class: 'row center' }, glyph(), f.name), h('div', { class: 'row center' }, h('span', { class: 'muted proj-count' }, counted(count)), h('button', { type: 'button', class: 'button small', onclick: () => renameDialog(f, refresh) }, 'rename'), h('button', { type: 'button', class: 'button small', onclick: () => deleteDialog(f, count, () => { location.hash = '#/'; }) }, 'delete folder'))));
 }

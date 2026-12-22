@@ -1,12 +1,10 @@
-import { h, clear, windowBox } from './dom.js';
+import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { enc, errorText } from './util.js';
 import { act, pickFolder } from './folderkit.js';
 import { comparePanel } from './foldercompare.js';
 import { watchJob } from './foldertransfer.js';
-// On a node these sit in the sync page's nodes section; with no store this is the "set up" page.
 export async function setupView(root, params, redo) {
-    // Old links asked this page to bring a project in.
     const project = params.get('project');
     if (project) {
         location.replace(`#/folders/bring?project=${enc(project)}`);
@@ -20,7 +18,6 @@ export async function thisComputerWindows(err, redo) {
     const ov = await get('/api/local/overview');
     if (!ov.remotes.length)
         return [connectWindow(err, redo)];
-    const r = ov.remotes[0];
     const radio = (name, value, current, title, text, onchange) => h('label', { class: `ls-card${current === value ? ' sel' : ''}` }, h('input', { type: 'radio', name, value, checked: current === value ? true : null, onchange: () => onchange(value) }), h('span', null, h('strong', null, title), h('br'), h('span', { class: 'muted' }, text)));
     const save = async (fn) => { try {
         await fn();
@@ -38,13 +35,12 @@ export async function thisComputerWindows(err, redo) {
 export async function bringView(root, project, redo) {
     const err = h('p', { class: 'error' });
     let ov = await get('/api/local/overview');
-    // The overview is from the last look; a project made since isn't in it yet. Look again once.
     const known = (o) => o.folders.some((f) => f.project === project) || o.not_following.some((x) => x.project === project);
     if (ov.remotes.length && !known(ov)) {
         try {
             ov = await post('/api/local/check');
         }
-        catch { /* say "not found" below */ }
+        catch { }
     }
     root.append(h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ' / ', h('a', { href: `#/p/${enc(project)}` }, project), ' / bring in'), h('h1', null, `bring ${project} into a folder`), h('p', null, 'keeps the project as ordinary files in a folder on this computer, for your daw. the history stays on the node; when the files change here, you push them as a new version.'), err);
     if (!ov.remotes.length) {
@@ -108,7 +104,6 @@ function connectWindow(err, redo) {
         } }, h('label', { for: 'c-url' }, 'node address'), url, h('label', { for: 'c-user' }, 'name'), user, h('label', { for: 'c-pass' }, 'password'), pass, go);
     return windowBox('connect to a node', [h('p', { class: 'muted' }, 'the node is the other stemma, for example the one on your mac mini. its address is shown where it runs.'), form]);
 }
-// The first node that answers is used; the rest are tried in this order.
 async function nodeOrderWindow(err, redo) {
     const data = await get('/api/local/nodes');
     const rows = data.nodes.map((n, i) => {

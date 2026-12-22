@@ -1,4 +1,4 @@
-import { pageId } from './api.js';
+import { nodeIsAway, pageId } from './api.js';
 // While api.ts reports the node down (`stemma:node`), ask again at 1 s, 2 s, 4 s ... 30 s so the
 // page recovers without a reload.
 
@@ -21,8 +21,6 @@ export function onConn(fn: (s: ConnState) => void): () => void {
   return () => listeners.delete(fn);
 }
 
-export const connState = (): ConnState => ({ ...state });
-
 /** `n` counts from 0; the jitter keeps tabs from knocking together. */
 export function backoffMs(n: number, rand: () => number = Math.random): number {
   const base = Math.min(MAX_MS, MIN_MS * 2 ** n);
@@ -38,7 +36,7 @@ async function reachable(): Promise<boolean> {
     const res = await fetch('/api/me', { credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
     const drive = !!res.headers.get('x-stemma-drive-missing');
     if (drive !== state.drive) { state = { ...state, drive }; emit(); }
-    return !(res.status === 503 || res.headers.get('x-stemma-offline'));
+    return !nodeIsAway(res);
   } catch {
     return false;
   } finally {
@@ -107,12 +105,9 @@ let source: EventSource | null = null;
 let wanted = false;
 let failures = 0;
 let reopen: number | undefined;
-let heardAt = 0;
 let everHeard = false;
 let visibilityHooked = false;
 let pending: number | undefined;
-
-export const streamLive = () => !!source && source.readyState === EventSource.OPEN && heardAt > 0;
 
 // Several events close together (a change often brings a job event) make one "changed".
 function changed() {
@@ -129,7 +124,6 @@ function open() {
     const gap = everHeard;
     everHeard = true;
     failures = 0;
-    heardAt = Date.now();
     if (gap) changed();
   });
   // What this page itself changed it already knows: only other pages' work counts.
@@ -141,7 +135,6 @@ function open() {
     });
   }
   es.onerror = () => {
-    heardAt = 0;
     // The browser retries a dropped stream by itself. A refusal (signed out, no such stream on a
     // sync-only server) closes it for good: ask again a few times, slowly, then stop.
     if (es.readyState !== EventSource.CLOSED) return;
@@ -155,7 +148,6 @@ function close() {
   window.clearTimeout(reopen);
   source?.close();
   source = null;
-  heardAt = 0;
 }
 
 /** Safe to call again. */

@@ -2,7 +2,6 @@ import { h, byName } from './dom.js';
 import { formDialog } from './formdialog.js';
 import { FormError } from './util.js';
 import { baseName, within } from './editmodel.js';
-/** Asks where `paths` should go (never into themselves) and calls `onPick(folder)`. */
 export function pickFolder(staged, paths, onPick) {
     const folders = ['', ...[...staged.allDirs()].sort(byName)]
         .filter((d) => !paths.some((p) => d === p || within(d, p)));
@@ -11,7 +10,7 @@ export function pickFolder(staged, paths, onPick) {
         const depth = d ? d.split('/').length : 0;
         const input = h('input', { type: 'radio', name: 'dest', value: d, onchange: () => { choice = d; } });
         const row = h('label', { class: 'radio pick' }, input, d ? baseName(d) : 'top level (root)');
-        row.style.paddingLeft = `${depth * 1.2}rem`; // set from script: the page's CSP forbids style attributes
+        row.style.paddingLeft = `${depth * 1.2}rem`;
         return row;
     }));
     formDialog({

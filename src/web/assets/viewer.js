@@ -11,7 +11,7 @@ import { localSource } from './localplay.js';
 import { keepTrackButton, keptSource } from './offline.js';
 import { openPublicLinks } from './sharelinks.js';
 import { fileIcon } from './fileicons.js';
-let viewSeq = 0; // a newer viewer makes slower, older ones give up
+let viewSeq = 0;
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
 const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
 const ext = (path) => (path.includes('.') ? path.split('.').pop().toLowerCase() : '');
@@ -36,8 +36,6 @@ export function renderViewer(container, { project, ref, entry, folderCover, sibl
     else
         body.append(h('div', { class: 'placeholder big' }, fileIcon(entry.kind, name), h('p', null, 'no preview for this file type.')));
 }
-// The browser's own PDF viewer, framed. Phones often show only the first page in a frame,
-// so there is always a plain link to open it full size.
 function showPdf(body, name, fileUrl) {
     body.append(h('iframe', { class: 'media pdf', src: fileUrl, title: name }), h('p', { class: 'muted status-note' }, h('a', { href: fileUrl, target: '_blank', rel: 'noopener' }, 'open in a new tab')));
 }
@@ -56,8 +54,7 @@ async function showImage(body, project, ref, entry, fileUrl, e) {
     if (state === 'ready') {
         const blob = await res.blob();
         if (!img.isConnected)
-            return; // moved on to another file while it was fetched
-        // Released once shown, or every RAW or HEIC looked at keeps a 1024px image in memory (iOS).
+            return;
         const url = URL.createObjectURL(blob);
         img.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
         img.addEventListener('error', () => URL.revokeObjectURL(url), { once: true });
@@ -69,10 +66,7 @@ async function showImage(body, project, ref, entry, fileUrl, e) {
         note.textContent = state === 'failed' ? 'preview failed. you can still download the file.' : 'no preview available.';
     }
 }
-// Formats browsers play as they are: the server never builds a playback copy for these, so there
-// is nothing to ask for (mirrors `browser_friendly` in src/preview/audio.rs).
 const BROWSER_AUDIO = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus']);
-// Everything goes in via textContent.
 function audioDetails(m) {
     const bits = [];
     if (m.codec)
@@ -110,8 +104,6 @@ async function findArtwork(project, ref, path, folderCover) {
     await r.res.arrayBuffer();
     return [{ src: abs(thumb), sizes: '1024x1024' }];
 }
-// The synced folder's copy if here, else the original, or the compressed copy for formats browsers
-// can't play. Asking makes the server build that copy: call only for a file about to play.
 async function playbackSource(project, ref, path, hash, size, pinned) {
     const kept = await keptSource(project, ref, path, hash);
     if (kept)
@@ -132,8 +124,6 @@ function offerQueue(project, ref, siblings, folderCover, pinned) {
     const items = siblings.map((s) => ({
         listen: { project, hash: s.file_hash }, key: trackKey(s.file_hash, s.origin), path: s.path, title: s.path.split('/').pop(), href: s.href, origin: s.origin,
         load: async () => {
-            // Auto-next can move on while this page shows another file, so the track brings its own artwork.
-            // It never holds up playback.
             findArtwork(project, ref, s.origin, folderCover)
                 .then((artwork) => { if (artwork)
                 setTrackInfo(trackKey(s.file_hash, s.origin), { artwork }); }).catch(() => { });
@@ -151,12 +141,10 @@ function offerQueue(project, ref, siblings, folderCover, pinned) {
 }
 async function showAudio(body, project, ref, entry, fileUrl, current, folderCover, siblings, pinned) {
     offerQueue(project, ref, siblings, folderCover, pinned);
-    // Everything gets its final size now, so nothing moves as data arrives or on to the next file.
     const details = h('div', { class: 'audio-details' });
     const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'generating waveform\u2026', loading: true });
     body.append(player, details);
     refreshDock();
-    // Metadata arrives on its own schedule; it never blocks or breaks the player.
     fetchPreview(urls.preview(project, ref, entry.path, 'meta')).then(async (r) => {
         if (r.state !== 'ready' || !current())
             return;
@@ -165,20 +153,15 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
         if (box)
             details.replaceChildren(...box.childNodes);
         const t = meta.tags || {};
-        // Tags go to the lock screen / media controls; the file name stays the fallback title.
         setTrackInfo(trackKey(entry.file_hash, entry.path), { tagTitle: t.title, artist: t.artist, album: t.album });
     }).catch(() => { });
-    // Kept by track even after you move on: it is this file's art whenever it plays.
     findArtwork(project, ref, entry.path, folderCover).then((artwork) => {
         if (artwork)
             setTrackInfo(trackKey(entry.file_hash, entry.path), { artwork });
     }).catch(() => { });
-    // Scrolling past this file may already have loaded its waveform: then no waveform request is needed.
     const warm = peekWave(entry.file_hash);
     const key = trackKey(entry.file_hash, entry.path);
     const title = entry.path.split('/').pop();
-    // The waveform is slow to build (ffmpeg decodes the whole file), so the track starts without it
-    // and the peaks are added when they arrive. Only a format browsers cannot play waits, for its proxy.
     const wavePromise = warm ? null : fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
     const local = await localSource({ project, path: entry.path, hash: entry.file_hash, size: entry.size, snapshot: ref, pinned });
     if (!current())
@@ -226,7 +209,6 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
     if (!current())
         return;
     rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
-    // Content-addressed: the same audio in another version or fork is the same track.
     loadTrack({ listen: { project, hash: entry.file_hash }, key, title, src, href: location.hash, peaks: data.peaks, duration: data.duration });
     player.setData({ peaks: data.peaks, duration: data.duration });
     refreshDock();

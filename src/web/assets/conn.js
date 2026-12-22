@@ -1,4 +1,4 @@
-import { pageId } from './api.js';
+import { nodeIsAway, pageId } from './api.js';
 const MIN_MS = 1000;
 const MAX_MS = 30000;
 const PROBE_TIMEOUT_MS = 5000;
@@ -11,14 +11,10 @@ export function onConn(fn) {
     fn({ ...state });
     return () => listeners.delete(fn);
 }
-export const connState = () => ({ ...state });
-/** `n` counts from 0; the jitter keeps tabs from knocking together. */
 export function backoffMs(n, rand = Math.random) {
     const base = Math.min(MAX_MS, MIN_MS * 2 ** n);
     return Math.round(base * (0.85 + rand() * 0.3));
 }
-// A 401 means the node answers (the login wall is the node talking). Only a network failure, a
-// timeout, or this computer's server saying the node is gone counts as down.
 async function reachable() {
     const ctl = new AbortController();
     const t = window.setTimeout(() => ctl.abort(), PROBE_TIMEOUT_MS);
@@ -29,7 +25,7 @@ async function reachable() {
             state = { ...state, drive };
             emit();
         }
-        return !(res.status === 503 || res.headers.get('x-stemma-offline'));
+        return !nodeIsAway(res);
     }
     catch {
         return false;
@@ -79,7 +75,6 @@ export function retryNow() {
         void probe();
 }
 let started = false;
-/** Safe to call more than once. */
 export function startConn() {
     if (started)
         return;
@@ -88,27 +83,20 @@ export function startConn() {
         const d = e.detail;
         setOffline(!!d.offline, !!d.drive);
     });
-    // The browser knows the network is gone before any request fails; and when it returns, look at once.
     window.addEventListener('offline', () => setOffline(true));
     window.addEventListener('online', () => { if (state.offline)
         retryNow(); });
-    // A hidden tab waited out its countdown on a throttled timer; look as soon as it is seen again.
     document.addEventListener('visibilitychange', () => { if (!document.hidden && state.offline)
         retryNow(); });
 }
-// An event holds no data (server/events.rs), so a missed one costs nothing: every (re)connect
-// makes the page look again anyway. A hidden tab closes the stream and reopens it on return.
 const GIVE_UP_AFTER = 5;
 let source = null;
 let wanted = false;
 let failures = 0;
 let reopen;
-let heardAt = 0;
 let everHeard = false;
 let visibilityHooked = false;
 let pending;
-export const streamLive = () => !!source && source.readyState === EventSource.OPEN && heardAt > 0;
-// Several events close together (a change often brings a job event) make one "changed".
 function changed() {
     window.clearTimeout(pending);
     pending = window.setTimeout(() => window.dispatchEvent(new CustomEvent('stemma:changed')), 250);
@@ -119,30 +107,24 @@ function open() {
     const es = new EventSource('/api/events');
     source = es;
     es.addEventListener('hello', () => {
-        // After a gap, whatever happened in it is unknown: look again.
         const gap = everHeard;
         everHeard = true;
         failures = 0;
-        heardAt = Date.now();
         if (gap)
             changed();
     });
-    // What this page itself changed it already knows: only other pages' work counts.
     for (const kind of ['sync', 'job']) {
         es.addEventListener(kind, (e) => {
             let from = null;
             try {
                 from = JSON.parse(e.data).from;
             }
-            catch { /* not ours to read */ }
+            catch { }
             if (from !== pageId)
                 changed();
         });
     }
     es.onerror = () => {
-        heardAt = 0;
-        // The browser retries a dropped stream by itself. A refusal (signed out, no such stream on a
-        // sync-only server) closes it for good: ask again a few times, slowly, then stop.
         if (es.readyState !== EventSource.CLOSED)
             return;
         close();
@@ -155,9 +137,7 @@ function close() {
     window.clearTimeout(reopen);
     source?.close();
     source = null;
-    heardAt = 0;
 }
-/** Safe to call again. */
 export function startEvents() {
     if (wanted)
         return;

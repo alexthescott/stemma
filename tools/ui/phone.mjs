@@ -71,7 +71,7 @@ export async function phone(ctx) {
   await dialog('share dialog', call('share.js', `m.openShareDialog(${q}, 'admin')`));
   await page.eval(`(async () => { const csrf = (await fetch('/api/me').then((r) => r.json())).csrf; const go = (p, b) => fetch('/api/projects/' + encodeURIComponent(${q}) + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify(b) }); await go('/shares/enable', { on: true }); await go('/shares', { password: 'listen closely', days: 3, allow_download: true, path: ${JSON.stringify(SONG)} }); })()`);
   await dialog('public links dialog', call('sharelinks.js', `m.openPublicLinks(${q})`));
-  await dialog('delete project dialog', call('project.js', `m.deleteDialog(${q}, null)`));
+  await dialog('delete project dialog', call('projectdialogs.js', `m.deleteDialog(${q})`));
   await dialog('remove file dialog', call('remove.js', `m.openRemoveDialog({ project: ${q}, line: 'main', path: ${JSON.stringify(SONG)}, isDir: false, canErase: true, onDone() {} })`));
   await dialog('text editor', call('texteditor.js', "m.openTextEditor({ path: 'a-long-name-for-a-plain-text-file-of-session-notes.md', size: 40, load: async () => '# notes', onKeep() {} })"));
   await dialog('move files dialog', call('movepicker.js', `m.pickFolder({ allDirs: () => ['stems', 'stems/drums and percussion, printed'] }, [${JSON.stringify(SONG)}], () => {})`));

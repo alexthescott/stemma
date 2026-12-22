@@ -1,10 +1,7 @@
-// Never a blank square: a seeded plate (CSS draws it, `.plate` in style.css) until the peaks are
-// known, then the sound as a mirrored waveform in Bayer dither at 64x64, scaled with hard pixels.
 import { nameHash } from './dom.js';
 import { visibleBars } from './wavemath.js';
-const N = 64; // the picture is N x N "pixels"
+const N = 64;
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-/** The plate attributes for a key: which of four pictures, mirrored or not, ink or highlight. */
 export function plateLook(key) {
     const n = nameHash(key);
     return { art: String(n % 4), flip: String((n >>> 2) & 1), tint: String(((n >>> 3) & 3) === 0 ? 1 : 0) };
@@ -27,7 +24,6 @@ function colours() {
     const get = (name, dflt) => css.getPropertyValue(name).trim() || dflt;
     return { ink: get('--ink', '#000'), paper: get('--paper', '#fff'), sig: get('--sig', '#f40') };
 }
-/** `scale` multiplies the 64 px side (hard edges). */
 export function waveformPlate(peaks, scale = 1) {
     const bars = visibleBars(peaks, 0, 1, N);
     const top = Math.max(0.05, ...bars);
@@ -42,7 +38,6 @@ export function waveformPlate(peaks, scale = 1) {
         const amp = Math.max(0.06, (bars[Math.min(bars.length - 1, Math.floor((x / N) * bars.length))] ?? 0) / top);
         for (let y = 0; y < N; y++) {
             const d = Math.abs(y + 0.5 - N / 2) / (N / 2);
-            // dense at the centre line, thinning towards the edge of the envelope; a faint stipple outside it
             const tone = d <= amp ? 0.92 - 0.6 * (d / amp) : 0.07 * (1 - d);
             if (tone > (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) / 16)
                 g.fillRect(x, y, 1, 1);
@@ -61,7 +56,6 @@ export function waveformPlate(peaks, scale = 1) {
     return big;
 }
 const urlCache = new Map();
-/** A PNG data URL, for the lock screen. Kept for the last few tracks only. */
 export function waveformPlateUrl(key, peaks) {
     const k = `${key}|${peaks.length}|${getComputedStyle(document.documentElement).getPropertyValue('--ink')}`;
     let url = urlCache.get(k);

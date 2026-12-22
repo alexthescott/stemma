@@ -1,4 +1,4 @@
-import { h, clear, whenClosed } from './dom.js';
+import { h, clear, openDialog } from './dom.js';
 import { get, post, del, shareUrls } from './api.js';
 import { avatar } from './avatar.js';
 import { errorText } from './util.js';
@@ -8,13 +8,10 @@ const LEVELS = [
     ['owner', 'owner', 'can also share the project with others.'],
 ];
 const LEVEL_LABEL = { owner: 'owner', editor: 'editor', viewer: 'viewer' };
-// Any member may open it; owners get a button through to the share dialog.
 export async function openAccessDialog(project, me, { canManage = false } = {}) {
     const body = h('div', { class: 'stack' });
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `who can see ${project}`), body, h('div', { class: 'row end' }, canManage && h('button', { class: 'button', onclick: () => { dialog.close(); openShareDialog(project, me); } }, 'manage sharing…'), h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
     try {
         const { you, members } = await get(shareUrls.access(project));
         const order = { owner: 0, editor: 1, viewer: 2 };
@@ -29,9 +26,7 @@ export async function openShareDialog(project, me) {
     const body = h('div', { class: 'stack' });
     const error = h('p', { class: 'error', role: 'alert' });
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `share ${project}`), h('p', { class: 'muted' }, 'this project is private: only the people listed here can see it, admins included. a project always keeps at least one owner, and its creator stays an owner.'), body, error, h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
     const levelSelect = (value) => h('select', { 'aria-label': 'Access level' }, LEVELS.map(([v, label]) => h('option', { value: v, selected: v === value }, label)));
     async function render() {
         error.textContent = '';
@@ -48,7 +43,6 @@ export async function openShareDialog(project, me) {
         if (!members.length)
             list.append(h('li', { class: 'muted' }, 'nobody else has access yet.'));
         for (const m of members) {
-            // The creator always stays an owner: show that, offer nothing to change.
             if (m.creator) {
                 list.append(h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(m.user, 32), h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)')), h('div', { class: 'row' }, h('span', { class: 'badge' }, 'creator'), h('span', { class: 'badge line' }, 'owner'))));
                 continue;

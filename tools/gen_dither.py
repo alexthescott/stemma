@@ -48,7 +48,7 @@ def dithered(path, size, scale, f):
 
 
 # flat tiles, 2px dither cells, 16x16 tile
-for lvl in (6, 12, 25, 50, 75, 88):
+for lvl in (12, 25, 50, 75):
     png(f"d{lvl}.png", 16, 16, lambda x, y, l=lvl: l / 100 * 64 > B8[(y // 2) % 8][(x // 2) % 8] + .5)
 
 

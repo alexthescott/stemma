@@ -1,10 +1,7 @@
 "use strict";
-// Same rules as src/client/webcache.rs: only what is named here is kept, and while the node answers
-// it is always asked. Never answers a Range request: one answered by a service worker breaks iOS scrubbing.
 const worker = self;
 const SHELL = 'stemma-shell-v1';
 const DATA = 'stemma-data-v1';
-// Written by the page (offline.ts), never here: only kept so a new worker doesn't clear it.
 const AUDIO = 'stemma-audio-v1';
 const PREVIEW_KINDS = ['thumb256', 'thumb1024', 'waveform'];
 const MAX_PREVIEWS = 1500;
@@ -50,11 +47,10 @@ async function keep(request, response, kind) {
         if (etag && (await cache.match(request))?.headers.get('etag') === etag)
             return;
         await cache.put(request, response);
-        // Reading every key costs more than the few extra answers kept in between.
         if (sinceTrim++ % TRIM_EVERY === 0)
             await trim(cache, kind, kind === 'validated' ? MAX_PREVIEWS : MAX_LISTINGS);
     }
-    catch { /* full, or storage is blocked: this answer just is not kept */ }
+    catch { }
 }
 async function apiGet(request, kind) {
     let response;
@@ -66,7 +62,6 @@ async function apiGet(request, kind) {
         return kept ? offlineCopy(kept) : noNode();
     }
     if (kind) {
-        // The node no longer gives this to this person, so no copy may outlive that.
         if ([401, 403, 404].includes(response.status))
             await (await caches.open(DATA)).delete(request).catch(() => false);
         else if (response.status === 200)
@@ -76,8 +71,6 @@ async function apiGet(request, kind) {
 }
 async function shellGet(request) {
     const cache = await caches.open(SHELL);
-    // This build's files never change. Another build's address may answer with this build's file, not
-    // marked immutable, so only a marked copy is good without asking.
     if (new URL(request.url).pathname.startsWith('/v/')) {
         const kept = await cache.match(request);
         if (kept?.headers.get('cache-control')?.includes('immutable'))
@@ -105,7 +98,6 @@ worker.addEventListener('activate', (e) => {
         await worker.clients.claim();
     })());
 });
-// The page sends what it loaded before this worker was in control, so a first visit works offline.
 worker.addEventListener('message', (e) => {
     const urls = e.data?.shell;
     if (!Array.isArray(urls))
@@ -113,15 +105,12 @@ worker.addEventListener('message', (e) => {
     e.waitUntil((async () => {
         const cache = await caches.open(SHELL);
         await Promise.all(urls.map((u) => cache.add(String(u)).catch(() => { })));
-        // Each build's assets have their own addresses, so the earlier builds' would pile up.
         const wanted = new Set(urls.map((u) => new URL(String(u), worker.location.origin).pathname));
         await Promise.all((await cache.keys())
             .filter((r) => { const p = new URL(r.url).pathname; return p.startsWith('/v/') && !wanted.has(p); })
             .map((r) => cache.delete(r)));
     })());
 });
-// The share sheet (manifest `share_target`) POSTs files to /share-in. They go into IndexedDB, as
-// blobs the browser keeps on disk, and the person lands on a page that asks which project.
 const SHARE_DB = 'stemma-share-in';
 function saveShared(files) {
     return new Promise((resolve, reject) => {
@@ -136,7 +125,6 @@ function saveShared(files) {
                 for (const f of files)
                     tx.objectStore('files').add({ name: f.name, type: f.type, blob: f });
                 tx.oncomplete = () => { db.close(); resolve(); };
-                // A full disk aborts the transaction instead of erroring it.
                 tx.onabort = () => { db.close(); reject(tx.error ?? new Error('the files could not be kept (no room?)')); };
             }
             catch (e) {
@@ -157,7 +145,6 @@ async function shareIn(request) {
     catch (e) {
         failed = e?.name === 'QuotaExceededError' ? 'room' : 'kept';
     }
-    // The page says so when the files could not be kept, rather than that nothing was shared.
     return Response.redirect(failed ? `/#/share-in?failed=${failed}` : '/#/share-in', 303);
 }
 worker.addEventListener('fetch', (e) => {
@@ -171,12 +158,10 @@ worker.addEventListener('fetch', (e) => {
     const url = new URL(request.url);
     if (url.origin !== worker.location.origin)
         return;
-    // A visitor's share link is none of the app's business: nothing of it is kept here.
     if (url.pathname.startsWith('/s/'))
         return;
     if (url.pathname.startsWith('/api/')) {
         const kind = classify(url);
-        // Files and streams must go straight to the network, online or off.
         if (!kind && /\/(file|zip)$/.test(url.pathname))
             return;
         if (!kind && url.pathname.endsWith('/preview'))

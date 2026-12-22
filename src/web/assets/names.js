@@ -1,5 +1,3 @@
-// Mirrors src/ingest/path.rs `windows_problem` (the server enforces it), so the upload dialog can
-// offer "rename" or "skip" up front. Tested with `node --test`.
 const RESERVED = new Set(['CON', 'PRN', 'AUX', 'NUL',
     ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`),
     ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`)]);
@@ -15,7 +13,6 @@ export function windowsProblem(component) {
         return `${JSON.stringify(stem)} is a reserved device name`;
     return null;
 }
-/** A valid replacement for a bad component: bad characters become "_", trailing dots/spaces go. */
 export function fixComponent(component) {
     let c = component.replace(/[<>:"|?*\\\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
     if (!c)
@@ -24,8 +21,6 @@ export function fixComponent(component) {
         c = `_${c}`;
     return c;
 }
-/** Files the server skips as junk (src/ingest/ignore.rs) must be left alone: renaming "Icon\r"
-  *  to "Icon_" would stop the server recognising it, and junk would get uploaded. */
 export function isJunk(path) {
     const parts = path.split('/');
     const last = parts.length - 1;
@@ -33,8 +28,6 @@ export function isJunk(path) {
         || c === 'desktop.ini' || c === 'Icon\r' || c.startsWith('._') || c.endsWith('.tmp')
         || (i !== last && c === 'Backup'));
 }
-/** `renames`: one per bad name, for display. `fixed`: original path -> safe path, collision-free
-  *  case-insensitively. */
 export function planNames(items) {
     const bad = [];
     const fixed = new Map();
@@ -57,7 +50,6 @@ export function planNames(items) {
         });
         fixed.set(item.path, out.join('/'));
     }
-    // Never let a rename land on a name that is (or becomes) taken.
     const taken = new Set(items.filter((i) => !fixed.has(i.path)).map((i) => i.path.normalize('NFC').toLowerCase()));
     for (const [orig, safe] of fixed) {
         let candidate = safe;

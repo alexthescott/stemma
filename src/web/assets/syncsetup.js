@@ -1,4 +1,3 @@
-// Layout and routes: docs/decisions/2026-11-30-web-sync-page.md
 import { h } from './dom.js';
 import { get } from './api.js';
 import { nodesView } from './nodes.js';

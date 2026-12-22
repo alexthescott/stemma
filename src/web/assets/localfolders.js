@@ -1,16 +1,13 @@
-// Read-only decoration; changing anything happens in the folders screens.
 import { h, shortId, basename, plural } from './dom.js';
 import { get } from './api.js';
 import { tag } from './folderkit.js';
 import { localFolders } from './instance.js';
 import { enc } from './util.js';
 const LETTER = { added: 'A', modified: 'M', deleted: 'D' };
-const SHOWN = 8; // changed files listed before "and N more"
-/** The last look at this computer's folders. Never waits on a new look (one starts in the background
- * when there is none yet). Null when this page has no folders to show or the local side did not answer. */
+const SHOWN = 8;
 export async function localLook() {
     if (!localFolders())
-        return null; // opened from another device: no folders here to show
+        return null;
     try {
         return await get('/api/local/overview?peek=1');
     }
@@ -30,7 +27,6 @@ export function followsFrom(ov) {
 export function followLine(folders) {
     return h('span', { class: 'ls-follow' }, folders.map((f, i) => h('span', null, i ? ' · ' : '', h('span', { class: 'muted' }, `on this computer: ${basename(f.dir)} `), tag(f.state))));
 }
-/** What changed on this computer: files, and empty folders that came or went. */
 export function changedHere(f) {
     const nf = (f.folders?.added.length ?? 0) + (f.folders?.removed.length ?? 0);
     const parts = [f.mine.length ? plural(f.mine.length, 'file') : '', nf ? plural(nf, 'empty folder') : ''].filter(Boolean);
@@ -67,8 +63,6 @@ function changedFiles(f) {
     const more = all.length - SHOWN;
     return h('ul', { class: 'plain ls-changed' }, rows, more > 0 ? h('li', { class: 'muted' }, `and ${more} more`) : null);
 }
-// The node's side is the newest version on the line the folder follows (`head`, from the log the
-// page already has).
 function copiesRow(f, head) {
     const merged = f.merged_into && f.state !== 'line_gone' ? h('span', { class: 'badge line-note' }, `merged into ${f.merged_into}`) : null;
     const node = h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'), f.state === 'line_gone'
@@ -83,10 +77,7 @@ function copiesRow(f, head) {
 function notKeptRow(name, head, line) {
     return h('div', { class: 'copies local-folder-win not-kept' }, h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'), head ? h('div', null, h('strong', null, line), ' \u00b7 ', head.message || '(no message)') : h('div', { class: 'muted' }, 'no versions yet')), h('div', { class: 'copy-mid' }, h('a', { class: 'button small', href: `#/folders/bring?project=${enc(name)}` }, 'bring in to a folder\u2026')), h('div', { class: 'copy local-copy muted' }, h('div', null, 'on this computer'), h('div', null, 'not kept here. the files stay on the node.')));
 }
-// Worst first: the state a project's chip shows when several folders follow it.
 const URGENCY = ['diverged', 'line_gone', 'folder_missing', 'error', 'offline', 'pending', 'behind', 'never_synced', 'synced'];
-/** State `not_kept` when this computer can answer and no folder follows. `headFor`: a folder
-  *  follows its own line, which may not be the one the page shows. */
 export async function localFolderStatus(name, headFor, currentLine = 'main') {
     const none = { rows: [], state: null };
     if (!localFolders())

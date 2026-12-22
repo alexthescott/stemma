@@ -121,6 +121,10 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
     drawn = sig;
     painter.wave(painter.begin(), { peaks, viewStart: view.start, viewLen: view.len, progress, hasDuration: !!dur, status: currentStatus });
     time.textContent = `${fmtTime(audio.currentTime, dur)} / ${fmtTime(dur, dur)}`;
+    canvas.setAttribute('aria-valuemin', '0');
+    canvas.setAttribute('aria-valuemax', String(Math.round(dur)));
+    canvas.setAttribute('aria-valuenow', String(Math.round(audio.currentTime)));
+    canvas.setAttribute('aria-valuetext', `${fmtTime(audio.currentTime, dur)} of ${fmtTime(dur, dur)}`);
     drawMarks();
   }
 

@@ -1,5 +1,5 @@
 // "Keep changes" adds the edit to the pending changes; it saves no version by itself.
-import { h, fmtBytes, whenClosed } from './dom.js';
+import { h, fmtBytes, openDialog } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 
 /** Largest file the browser will open for editing (the server takes up to 8 MiB of text per save). */
@@ -70,9 +70,7 @@ export async function openTextEditor({ path, size, load, onKeep }: TextEditorOpt
   dialog.addEventListener('cancel', (e) => {
     if (dirty() && !confirm('close without keeping your changes?')) e.preventDefault();
   });
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
 
   if (size > EDIT_LIMIT) {
     area.value = '';

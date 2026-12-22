@@ -1,4 +1,4 @@
-import { h, fmtDuration } from './dom.js';
+import { h, fmtDuration, keepFocusIn } from './dom.js';
 import { visibleBars } from './wavemath.js';
 import { audio, autoNextButton, clearTrack, getQueue, getTrack, onChange, playKey, resume, stepButton } from './player.js';
 import type { Track } from './player.js';
@@ -198,6 +198,7 @@ function createSheet(onOpened: () => void) {
           stepButton(1, signal, 'button skip')),
         h('div', { class: 'sheet-opts' }, autoNextButton(signal)),
         queueHead, queueList));
+    keepFocusIn(root);
     document.body.append(root);
     document.body.classList.add('sheet-open');
     document.addEventListener('keydown', onKey);
@@ -254,7 +255,9 @@ export function mountDock() {
     const frac = d ? audio.currentTime / d : 0;
     mini.showTime(frac, d);
     for (const b of [mini.bar, sheet.bar]) {
+      b.setAttribute('aria-valuemin', '0');
       b.setAttribute('aria-valuenow', String(Math.round(audio.currentTime)));
+      b.setAttribute('aria-valuetext', `${fmtDuration(audio.currentTime)} of ${fmtDuration(d)}`);
       b.setAttribute('aria-valuemax', String(Math.round(d)));
     }
     if (sheet.isOpen) sheet.showTime(frac, d);

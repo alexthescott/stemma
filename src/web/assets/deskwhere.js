@@ -1,14 +1,10 @@
-// Only on this computer's own server. A saved file is marked by its content, a folder by what is
-// under it; pending files, and ones whose content isn't known yet, get no mark.
 import { h } from './dom.js';
 const WHERE = {
     here: ['●', 'on this computer'],
     some: ['◐', 'partly on this computer'],
     node: ['○', 'only on the node'],
 };
-/** The content a saved, unedited file has on the node; `null` for pending new or edited files. */
 const savedHash = (f) => (f.content == null && !f.edited && f.origin ? f.file_hash ?? null : null);
-/** One pass over every file under `dir`. */
 export function whereAll(files, dir, kept) {
     const out = new Map();
     if (!kept)
@@ -42,7 +38,6 @@ export function whereAll(files, dir, kept) {
         out.set(d, t.node === 0 ? 'here' : t.here === 0 ? 'node' : 'some');
     return out;
 }
-/** The mark itself: a symbol for the eye and words for a screen reader; empty when unknown. */
 export function whereMark(where) {
     const el = h('span', { class: `where${where ? ` is-${where}` : ''}` });
     if (where)

@@ -1,4 +1,3 @@
-// Which lines are drawn is decided in raillayout.ts. All text goes through textContent.
 import { h, fmtDate, shortId, plural } from './dom.js';
 import { get, urls } from './api.js';
 import { layoutGraph, edgePath } from './graphlayout.js';
@@ -6,13 +5,12 @@ import { lineOwners, shownLines, foldRail, divergedFrom } from './raillayout.js'
 import { icon } from './icons.js';
 const COL_W = 14;
 const ROW_H = 30;
-const ROW_H_PHONE = 44; // a touch target
-/** Matches the stylesheet's phone layout (style.css, "phones"). */
+const ROW_H_PHONE = 44;
 const PHONE = '(max-width: 900px)';
-const GUTTER = 16; // room for the markers of folded lines
+const GUTTER = 16;
 const PAD = 10;
 const MIN_W = 72;
-const MAX_ROWS = 40; // older versions are in the full history
+const MAX_ROWS = 40;
 const NS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs) {
     const el = document.createElementNS(NS, tag);
@@ -26,7 +24,6 @@ export function historyRail(o) {
     const phone = matchMedia(PHONE);
     let snapshots = null;
     const draw = () => {
-        // Redrawn when the width crosses the phone layout (rows change height); stop once the rail is gone.
         if (!el.isConnected && snapshots) {
             phone.removeEventListener('change', draw);
             return;
@@ -48,7 +45,6 @@ function drawRail(all, o, frame, ROW_H) {
     const g = layoutGraph(versions);
     const left = PAD + (rail.folded.length ? GUTTER : 0);
     const width = Math.max(MIN_W, left + g.lanes * COL_W + PAD);
-    // The rail's width beside the files; on a phone, where each row's text starts.
     frame.style.setProperty('--rail-w', `${width}px`);
     frame.style.setProperty('--rail-row-h', `${ROW_H}px`);
     const x = (c) => left + COL_W / 2 + c * COL_W;
@@ -99,9 +95,7 @@ function drawRail(all, o, frame, ROW_H) {
             type: 'button', class: 'rail-row', 'data-snap': s.id,
             'aria-label': `${own ? `${own}: ` : ''}${msg}, ${s.author}, ${when}${stub.length ? `; ${stub.join(', ')} branch here` : ''}`,
             onclick: () => o.onOpen(s.id),
-        }, 
-        // Shown on a phone only (no hover there for the card).
-        h('span', { class: 'rail-line', 'aria-hidden': 'true' }, h('span', { class: 'rail-line-msg' }, msg), h('span', { class: 'rail-line-meta muted' }, own && own !== o.line && h('span', { class: `badge${diverged.has(own) ? ' warn' : ''}` }, own), when))), h('div', { class: 'rail-tip', 'aria-hidden': 'true' }, h('p', { class: 'rail-tip-top' }, (heads.length ? heads : own ? [own] : []).map((l) => h('span', { class: `badge${l === o.line ? ' line' : diverged.has(l) ? ' warn' : ''}` }, l)), h('span', { class: 'muted' }, when)), h('p', { class: 'rail-tip-msg' }, msg), h('p', { class: 'muted' }, `${s.author} · ${shortId(s.id)}`), heads.some((l) => diverged.has(l)) && h('p', { class: 'sig-text rail-tip-note' }, `has versions ${o.line} doesn’t, and the other way round. merge them, or keep both as lines.`), stub.length > 0 && h('p', { class: 'muted rail-tip-branch' }, `⑂ branching here: ${branchText}`)));
+        }, h('span', { class: 'rail-line', 'aria-hidden': 'true' }, h('span', { class: 'rail-line-msg' }, msg), h('span', { class: 'rail-line-meta muted' }, own && own !== o.line && h('span', { class: `badge${diverged.has(own) ? ' warn' : ''}` }, own), when))), h('div', { class: 'rail-tip', 'aria-hidden': 'true' }, h('p', { class: 'rail-tip-top' }, (heads.length ? heads : own ? [own] : []).map((l) => h('span', { class: `badge${l === o.line ? ' line' : diverged.has(l) ? ' warn' : ''}` }, l)), h('span', { class: 'muted' }, when)), h('p', { class: 'rail-tip-msg' }, msg), h('p', { class: 'muted' }, `${s.author} · ${shortId(s.id)}`), heads.some((l) => diverged.has(l)) && h('p', { class: 'sig-text rail-tip-note' }, `has versions ${o.line} doesn’t, and the other way round. merge them, or keep both as lines.`), stub.length > 0 && h('p', { class: 'muted rail-tip-branch' }, `⑂ branching here: ${branchText}`)));
     });
     const older = rail.versions.length - versions.length;
     return [

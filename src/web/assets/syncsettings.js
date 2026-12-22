@@ -62,7 +62,6 @@ export async function accountsSection(opts) {
     }
     if (opts.hosting) {
         const { peers } = await get('/api/nodes');
-        // The people each node has signed in here; they are accounts on this node, removed on its accounts page.
         const people = await get('/api/users').then((r) => r.users, () => []);
         const through = (name) => people.filter((u) => u.home === name).map((u) => u.name);
         out.push(windowBox('sign in here with another node', [

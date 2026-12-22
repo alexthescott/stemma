@@ -1,4 +1,4 @@
-import { h, clear } from './dom.js';
+import { h, clear, keepFocusIn } from './dom.js';
 import { get, post } from './api.js';
 import { enc, errorText } from './util.js';
 import type { ApiError } from './api.js';
@@ -79,7 +79,10 @@ export function pickFolder(start: string, onPick: (path: string) => void) {
   const body = h('div', { class: 'ls-modal-body' });
   overlay.append(body);
   document.body.append(overlay);
-  const close = () => overlay.remove();
+  const before = document.activeElement as HTMLElement | null;
+  const close = () => { overlay.remove(); before?.focus?.(); };
+  keepFocusIn(overlay);
+  overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   async function show(path: string | null | undefined) {
     clear(body);
     let r: FolderBrowse;
@@ -104,6 +107,7 @@ export function pickFolder(start: string, onPick: (path: string) => void) {
           onPick(n ? `${r.path.replace(/[\\/]$/, '')}/${n}` : r.path);
         } }, 'use this folder'),
         h('button', { class: 'button', type: 'button', onclick: close }, 'cancel')));
+    body.querySelector<HTMLElement>('button')?.focus();
   }
   show(start);
 }

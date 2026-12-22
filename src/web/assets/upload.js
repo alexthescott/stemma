@@ -1,82 +1,18 @@
-import { h, clear, fmtBytes, whenClosed } from './dom.js';
+import { h, clear, fmtBytes, openDialog } from './dom.js';
 import { get, post, del, uploadUrls, ApiError } from './api.js';
 import { uploadQueue, uploadZip } from './uploadtransfer.js';
 import { planNames } from './names.js';
 import { applyNameChoice, createProjectNamed, failuresView, nameChoiceView, radio, summaryView } from './uploadviews.js';
 import { errorText } from './util.js';
-const readBatch = (reader) => new Promise((res, rej) => reader.readEntries(res, rej));
-const fileOf = (entry) => new Promise((res, rej) => entry.file(res, rej));
-async function walk(entry, prefix, out) {
-    if (entry.isFile) {
-        out.push({ file: await fileOf(entry), path: prefix + entry.name });
-    }
-    else if (entry.isDirectory) {
-        const reader = entry.createReader();
-        for (;;) {
-            const batch = await readBatch(reader); // readEntries returns chunks until empty
-            if (!batch.length)
-                break;
-            for (const child of batch)
-                await walk(child, `${prefix}${entry.name}/`, out);
-        }
-    }
-}
-/** Entries must be grabbed before any await. */
-export async function collectDropped(dataTransfer) {
-    const entries = [...dataTransfer.items]
-        .filter((i) => i.kind === 'file')
-        .map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
-    const out = [];
-    if (entries.every((e) => e == null)) {
-        for (const f of dataTransfer.files)
-            out.push({ file: f, path: f.name });
-        return out;
-    }
-    for (const entry of entries)
-        if (entry)
-            await walk(entry, '', out);
-    return out;
-}
-export function collectPicked(fileList) {
-    return [...fileList].map((f) => ({ file: f, path: f.webkitRelativePath || f.name }));
-}
-/** Like the CLI, the folder you dropped isn't part of the paths: strip a lone top-level folder. */
-export function stripCommonRoot(items) {
-    if (!items.length || !items.every((i) => i.path.includes('/')))
-        return { items, root: null };
-    const root = items[0].path.split('/')[0];
-    if (!items.every((i) => i.path.startsWith(`${root}/`)))
-        return { items, root: null };
-    return { items: items.map((i) => ({ ...i, path: i.path.slice(root.length + 1) })), root };
-}
+import { collectDropped, collectPicked, stripCommonRoot, suggestProjectName } from './uploadpick.js';
 let context = null;
 let claims = 0;
-/** Where a drop goes now (read by the UI check). */
 export const uploadContextNow = () => context;
-/** Clears the drop target; every navigation starts here, which voids earlier claims. */
 export function setUploadContext(ctx) { claims++; context = ctx; }
-/** Taken when a page starts loading; setting through it does nothing once the person has moved on,
- *  so a slow page that finishes late can't make drops elsewhere upload into it. */
 export function claimUploadContext() {
     const mine = claims;
     return (ctx) => { if (mine === claims)
         context = ctx; };
-}
-/** A project name from what was dropped: the folder, else the .zip, else a placeholder. */
-export function suggestProjectName(items) {
-    let name = '';
-    if (items.length === 1 && /\.zip$/i.test(items[0].file.name) && !items[0].path.includes('/')) {
-        name = items[0].file.name.replace(/\.zip$/i, '');
-    }
-    else {
-        name = stripCommonRoot(items).root || '';
-        if (!name && items.length === 1)
-            name = items[0].file.name.replace(/\.[^.]+$/, '');
-    }
-    // Server rule: no control characters, no leading/trailing spaces.
-    // eslint-disable-next-line no-control-regex
-    name = name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-    return name.slice(0, 120) || 'new project';
 }
 let overlay = null;
 let depth = 0;
@@ -93,7 +29,6 @@ function showOverlay(on) {
     overlay.classList.toggle('visible', on);
 }
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-/** The open upload dialog's way to take more files; a drop beside it goes there, not to a second one. */
 let openDialogAdd = null;
 export function installGlobalDrop() {
     window.addEventListener('dragenter', (e) => { if (context && !openDialogAdd && hasFiles(e)) {
@@ -104,8 +39,6 @@ export function installGlobalDrop() {
         depth = 0;
         showOverlay(false);
     } });
-    // Taken on every page, even ones that take no uploads: a file the page leaves alone is opened by
-    // the browser in place of the app. A drop zone inside the page has already taken it.
     window.addEventListener('dragover', (e) => {
         if (!hasFiles(e) || e.defaultPrevented)
             return;
@@ -147,8 +80,6 @@ function dialogIntro({ creating, project, line, createFrom }) {
         return `goes onto your own line \u201C${line}\u201D (started from \u201C${createFrom}\u201D the first time). an owner can merge it in later. nothing changes until you save.`;
     return `to ${project}, line ${line}. nothing changes until you save.`;
 }
-/** Opened on first use. Until committed, closing the dialog or starting over abandons it, so the
-  *  node can let go of what was sent. */
 class UploadSession {
     id = null;
     committed = false;
@@ -174,7 +105,7 @@ class UploadSession {
             try {
                 await del(uploadUrls.abort(this.id));
             }
-            catch { /* expired or already gone */ }
+            catch { }
         }
         this.id = null;
     }
@@ -189,7 +120,6 @@ function zipChoices(onChange) {
         radio('zip', 'unpack', 'unpack it', 'use the files inside the zip.', true, onChange),
         radio('zip', 'keep', 'keep it as a file', 'store the .zip itself in the project.', false, onChange)];
 }
-/** The dialog's status and choice elements, empty and (where they wait for a step) hidden. */
 function dialogParts() {
     return {
         note: h('p', { class: 'muted' }),
@@ -204,7 +134,6 @@ function dialogParts() {
         namesBox: h('fieldset', { class: 'modes', hidden: true }),
     };
 }
-/** One .zip dropped on its own (not inside a folder): offered to unpack. */
 function isLoneZip(items) {
     return items.length === 1 && /\.zip$/i.test(items[0].file.name) && !items[0].path.includes('/');
 }
@@ -215,20 +144,18 @@ function queueNote(files, bytes, root, into) {
 function doneNote(failed) {
     return failed ? `${failed} file${failed === 1 ? '' : 's'} didn\u2019t upload` : 'upload complete';
 }
-export function openUploadDialog({ project = null, line = 'main', createFrom = null, onDone, items = [], newProject = false, into = '' }) {
-    // With no project yet, the dialog creates one (named after the folder) when the upload starts.
+export function openUploadDialog({ project = null, line = 'main', createFrom = null, onDone, items = [], into = '' }) {
     const creating = !project;
     let nameTouched = false;
     const session = new UploadSession(line, createFrom);
     let aborted = false;
     let busy = false;
-    let mode = 'merge'; // the non-destructive default: replacing removes files you didn't upload
+    let mode = 'merge';
     let zipChoice = 'unpack';
-    let nameChoice = 'rename'; // what to do with names Windows can't have: keep every file, or leave them out
+    let nameChoice = 'rename';
     const totalBytes = () => state.queue.reduce((n, q) => n + q.file.size, 0);
     const state = { queue: [], rootNote: null, done: 0, doneBytes: 0, failures: [], lost: false };
     const { note, progress, progressText, summary, failBox, error, message, modeBox, zipBox, namesBox } = dialogParts();
-    // 'upload': waiting for the go-ahead (a lone .zip, a new project's name, or names to settle).
     let phase = 'save';
     const saveBtn = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => (phase === 'upload' ? startUpload() : save()) }, 'save version');
     const cancelBtn = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel');
@@ -253,19 +180,16 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         namesBox.hidden = false;
     }
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, creating ? 'start a new project' : 'upload a new version'), h('p', { class: 'muted' }, dialogIntro({ creating, project, line, createFrom })), zone, nameBox, note, namesBox, progress, progressText, zipBox, modeBox, failBox, summary, message, error, h('div', { class: 'row end' }, cancelBtn, saveBtn)));
-    whenClosed(dialog, async () => {
+    openDialog(dialog, async () => {
         if (openDialogAdd === addMore)
             openDialogAdd = null;
         aborted = true;
         await session.abandon();
     });
-    document.body.append(dialog);
-    dialog.showModal();
     const addMore = (more) => { void add(more); };
     openDialogAdd = addMore;
     if (items.length)
         add(items);
-    /** Creates the project first when this dialog starts one. */
     async function ensureSession() {
         if (!session.started && !project) {
             project = await createProjectNamed(nameInput.value.trim());
@@ -337,7 +261,6 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
             showError(err);
             nameInput.disabled = session.started;
             if (!session.started) {
-                // Nothing was sent yet: let the person fix the problem and try again (or drop something else).
                 zone.classList.remove('disabled');
                 askToUpload(state.queue.length > 0);
             }
@@ -372,7 +295,6 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
                 onProgress: tick,
                 onRetry: (text) => { progressText.textContent = text; },
                 onItemDone: (item, err) => {
-                    // Names the node refused are listed in the summary; anything else didn't arrive.
                     if (err && !(err instanceof ApiError && err.status === 422))
                         noteFailure(item, err);
                     state.doneBytes += item.file.size;

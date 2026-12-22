@@ -1,9 +1,8 @@
-// Read-only except the limit (admin), which only decides what new data is accepted; nothing
-// already stored is ever removed from here.
 import { machineAdmin } from './instance.js';
-import { h, clear, windowBox, whenClosed, fmtBytes, plural } from './dom.js';
+import { h, clear, windowBox, fmtBytes, plural } from './dom.js';
 import { get, post, urls } from './api.js';
-import { hashFor, deleteDialog } from './project.js';
+import { deleteDialog } from './projectdialogs.js';
+import { hashFor } from './projecttypes.js';
 import { deviceCacheWindow } from './devicecache.js';
 import { ago } from './ago.js';
 import { activityWords, asciiBar, getNodes } from './jobs.js';
@@ -13,7 +12,7 @@ export async function storageView(root, role) {
     const admin = machineAdmin(role);
     const [storage, list] = await Promise.all([get('/api/storage'), get('/api/projects')]);
     const all = admin ? await getNodes().catch(() => null) : null;
-    const nodes = all && all.peers.length ? all : null; // no node columns until a node is linked
+    const nodes = all && all.peers.length ? all : null;
     clear(root);
     const info = new Map(list.projects.map((p) => [p.name, p]));
     const rows = storage.projects;
@@ -28,7 +27,7 @@ export async function storageView(root, role) {
     if (role === 'admin' && !admin)
         body.push(h('p', { class: 'muted storage-elsewhere' }, 'the node’s drive limit and preview cache are changed at the node’s own computer.'));
     body.push(await deviceCacheWindow(() => storageView(root, role)));
-    body.push(windowBox('projects', [projectTable(rows, info, nodes, role, () => storageView(root, role))], 'storage-table'));
+    body.push(windowBox('projects', [projectTable(rows, info, nodes, () => storageView(root, role))], 'storage-table'));
     root.append(...body);
 }
 function meter(label, fraction, detail, warn) {
@@ -101,7 +100,6 @@ const KIND_NAMES = {
     thumb256: 'small thumbnails', thumb1024: 'large thumbnails', waveform: 'waveforms',
     audio: 'playback copies', meta: 'file details', cover: 'cover art',
 };
-// Everything here is derived from the stored files, so clearing costs only the time to make it again.
 async function previewCacheWindow(refresh) {
     const cache = await get('/api/storage/previews').catch(() => null);
     if (!cache)
@@ -180,7 +178,7 @@ function nodeChips(nodes, project) {
     }
     return chips;
 }
-function projectTable(rows, info, nodes, role, refresh) {
+function projectTable(rows, info, nodes, refresh) {
     if (!rows.length)
         return h('p', { class: 'muted' }, 'no projects yet.');
     const head = ['project', 'size', 'only here', 'shared', 'lines', ...(nodes ? ['nodes'] : []), ''];
@@ -208,7 +206,7 @@ function actions(p, i, refresh) {
                     alert(errorText(err));
                 }
             } }, 'archive…'));
-        out.push(h('button', { class: 'button small danger', type: 'button', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete…'));
+        out.push(h('button', { class: 'button small danger', type: 'button', onclick: () => deleteDialog(p.name, refresh) }, 'delete…'));
     }
     return h('span', { class: 'row wrap' }, out);
 }

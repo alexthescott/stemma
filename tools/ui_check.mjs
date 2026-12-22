@@ -15,6 +15,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { rmSync } from 'node:fs';
 import { A_PORT, B_PORT, C_PORT, CDP_PORT, LOCAL_PORT, PASSWORD, SETUP_PORT, Page, browserPath, check, cli, failures, folder, keep, noise, only, passed, portFree, procs, serve, sleep, tmp, waitHttp } from './ui/harness.mjs';
+import { a11y } from './ui/a11y.mjs';
 import { account } from './ui/account.mjs';
 import { player } from './ui/player.mjs';
 import { settings } from './ui/settings.mjs';
@@ -123,7 +124,7 @@ async function main() {
   // In order: signin is late because it takes the tab to the laptop and back, and the passkey kept
   // for localhost does not survive that. Everything after it starts from a fresh page and changes no
   // settings. layout, reviewfixes and the messy walks come before nodegone, which stops the mini.
-  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, offline, sharelinks, sharein, syncUnread, comments, live, layout, reviewfixes, messyuser, messypeers, messydrop, messynotes, phone, nodegone };
+  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, offline, sharelinks, sharein, syncUnread, a11y, comments, live, layout, reviewfixes, messyuser, messypeers, messydrop, messynotes, phone, nodegone };
   const wanted = only?.split(',');
   const missing = wanted?.find((n) => !scenarios[n]);
   if (missing) throw new Error(`no scenario called ${missing} (there are: ${Object.keys(scenarios).join(', ')})`);

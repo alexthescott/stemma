@@ -1,4 +1,4 @@
-const DRAG_PX = 4; // movement before a press counts as a pan instead of a click
+const DRAG_PX = 4;
 export function attachWaveInput(canvas, view, hooks) {
     const on = (ev, fn, opts) => canvas.addEventListener(ev, fn, { signal: hooks.signal, ...opts });
     const width = () => canvas.clientWidth || 600;
@@ -6,7 +6,6 @@ export function attachWaveInput(canvas, view, hooks) {
         const rect = canvas.getBoundingClientRect();
         return Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
     };
-    // Not tied to the abort signal: the keys belong to the canvas, which goes with the view.
     canvas.addEventListener('keydown', (ev) => {
         if (!hooks.ready())
             return;
@@ -24,7 +23,6 @@ export function attachWaveInput(canvas, view, hooks) {
         else if (ev.key === '0')
             handled(hooks.fit);
     });
-    // Press and release seeks; press, drag and release pans (when zoomed in).
     let press = null;
     on('pointerdown', (ev) => {
         if (!hooks.ready())
@@ -57,7 +55,6 @@ export function attachWaveInput(canvas, view, hooks) {
     };
     on('pointerup', (ev) => release(ev, false));
     on('pointercancel', (ev) => release(ev, true));
-    // Pinch or Ctrl/Cmd + scroll zooms around the pointer; sideways scrolling pans.
     on('wheel', (ev) => {
         if (!hooks.ready() || hooks.maxZoom() < 2)
             return;

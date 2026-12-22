@@ -1,4 +1,4 @@
-import { h, whenClosed } from './dom.js';
+import { h, openDialog } from './dom.js';
 import type { Kid } from './dom.js';
 import { errorText } from './util.js';
 
@@ -58,9 +58,7 @@ export function formDialog(o: FormDialogOptions): FormDialog {
       h('button', { type: 'button', class: 'button', onclick: close }, o.cancel ?? 'cancel'),
       ok)));
   refresh();
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
   o.focus?.focus();
   if (o.focus?.type === 'text') o.focus.select();
   return { dialog, error, ok, close, refresh };

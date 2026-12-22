@@ -12,7 +12,6 @@ export const interruptedTag = () => h('span', { class: 'sync-state ls-diverged' 
 export function resumeButton(dir, err, redo, cls = 'button small primary') {
     const b = h('button', { class: cls, type: 'button', onclick: () => act(b, err, async () => {
             const { job } = await post('/api/local/resume', { dir });
-            // The "syncing now" band draws the progress; this only waits for the job to finish.
             await watchJob(job, h('div'));
             redo();
         }) }, 'resume');
@@ -25,7 +24,6 @@ export function interruptedWindow(dir, i, err, redo) {
         h('div', { class: 'ls-row' }, resumeButton(dir, err, redo, 'button primary'))
     ]);
 }
-// Bytes per second over the last few seconds, so the number settles instead of jumping each poll.
 function speedMeter() {
     const samples = [];
     return (bytesDone) => {
@@ -38,7 +36,6 @@ function speedMeter() {
         return secs >= 0.5 ? (bytesDone - first.b) / secs : 0;
     };
 }
-// Before the totals are known (connecting, comparing) it says so instead of showing an empty bar.
 function transferView(p, bps) {
     if (!p.files_total)
         return h('span', { class: 'muted' }, 'preparing…');
@@ -49,7 +46,6 @@ function transferView(p, bps) {
     const eta = bps >= 1024 && left > 0 ? `${fmtDuration(left / bps)} left` : '';
     return h('div', { class: 'ls-progress' }, bar, h('div', { class: 'ls-stats' }, h('span', null, `${fmtBytes(p.bytes_done)} of ${fmtBytes(p.bytes_total)}`), h('span', { class: 'ls-speed' }, bps >= 1024 ? `${fmtBytes(bps)}/s` : ''), h('span', null, eta), h('span', null, `${p.files_done} of ${plural(p.files_total, 'file')}`)), p.current && p.files_done < p.files_total ? h('div', { class: 'muted ls-name' }, p.current) : null);
 }
-// `onTick` gets each progress reading. Rejects with the job's own error if it failed.
 export async function watchJob(id, note, onTick = () => { }) {
     const speed = speedMeter();
     const finished = await poll(async () => {
@@ -78,15 +74,12 @@ function whereFrom(process) {
         return 'from another window';
     return `by ${process}`;
 }
-/** "first upload from the command line, since 22:00", for a folder another process is syncing. */
 export function elsewhereText(b) {
     const t = b.transfer;
     const what = !t ? 'syncing' : t.direction === 'up' ? (b.first ? 'first upload' : 'uploading') : (b.first ? 'first bring-in' : 'bringing in');
     const since = b.by ? `, since ${fmtTime(b.by.started)}` : '';
     return `${what} ${whereFrom(b.by?.process)}${since}`;
 }
-// The request that runs the transfer answers only at the end, so progress comes from the activity
-// feed. Polls until `stop()` or the box leaves the page.
 export function folderProgress(dir) {
     const box = h('div', { class: 'ls-applying-progress' }, h('span', { class: 'muted' }, 'preparing…'));
     let stopped = false;
@@ -106,15 +99,13 @@ export function folderProgress(dir) {
             if (t && !stopped)
                 box.replaceChildren(transferView({ ...t, bytes_resumed: 0, finished: [] }, t.speed_bps));
         }
-        catch { /* the server is busy; the next look will do */ }
+        catch { }
     }, gone, { every: (i) => (i === 0 ? 0 : !shown ? 100 : 700) });
     return { box, stop: () => { stopped = true; } };
 }
-// Polls, so a second window on the same server sees what the first started; also lists folders
-// another process (the background watch, the CLI) is syncing.
 export function activityBand(onActivity = () => { }, onProgress = () => { }) {
     const box = h('div', { class: 'ls-activity', role: 'status' });
-    const meters = new Map(); // job id -> speed meter, kept while the job runs
+    const meters = new Map();
     const draw = (a) => {
         const rows = [];
         const named = new Set();
@@ -143,23 +134,20 @@ export function activityBand(onActivity = () => { }, onProgress = () => { }) {
         return rows.length;
     };
     let busy = false;
-    // The band is made before the page puts it in place, so "not on the page" only means "gone" once
-    // it has been there; stopping at the first look left the band empty for good.
     let shown = false;
     let looks = 0;
     const gone = () => {
         if (box.isConnected)
             shown = true;
-        // Never placed after a few seconds of asking: the page that made it was dropped.
         return shown ? !box.isConnected : ++looks > 50;
     };
     void poll(async () => {
         if (!box.isConnected)
-            return; // not placed yet, or the page has moved on
+            return;
         try {
             busy = draw(await get('/api/local/activity')) > 0;
         }
-        catch { /* the server is busy or away; try again shortly */ }
+        catch { }
     }, gone, { every: (i) => (i === 0 ? 0 : !shown ? 100 : busy ? 1000 : 4000) });
     return box;
 }

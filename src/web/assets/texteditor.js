@@ -1,7 +1,5 @@
-// "Keep changes" adds the edit to the pending changes; it saves no version by itself.
-import { h, fmtBytes, whenClosed } from './dom.js';
+import { h, fmtBytes, openDialog } from './dom.js';
 import { renderMarkdown } from './markdown.js';
-/** Largest file the browser will open for editing (the server takes up to 8 MiB of text per save). */
 export const EDIT_LIMIT = 1024 * 1024;
 const isMarkdown = (path) => /\.(md|markdown)$/i.test(path);
 export async function openTextEditor({ path, size, load, onKeep }) {
@@ -47,7 +45,6 @@ export async function openTextEditor({ path, size, load, onKeep }) {
             e.preventDefault();
             finish();
         }
-        // Tab types a tab; Escape (then Tab) leaves the box, so the keyboard isn't trapped.
         else if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
             e.preventDefault();
             const { selectionStart: a, selectionEnd: b, value } = area;
@@ -62,9 +59,7 @@ export async function openTextEditor({ path, size, load, onKeep }) {
         if (dirty() && !confirm('close without keeping your changes?'))
             e.preventDefault();
     });
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    openDialog(dialog);
     if (size > EDIT_LIMIT) {
         area.value = '';
         error.textContent = `this file is ${fmtBytes(size)}; the editor opens files up to ${fmtBytes(EDIT_LIMIT)}. upload a new copy instead.`;

@@ -17,6 +17,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - run: git diff --exit-code src/web/assets
+      - run: node tools/web_unit.mjs
+      - run: node --test tests/ui/*.test.mjs
 
   test:
     strategy:

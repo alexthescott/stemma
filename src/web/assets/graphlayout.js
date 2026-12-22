@@ -1,9 +1,6 @@
-// Pure, tested with Node. Input: versions newest first, children before parents (server-guaranteed).
-// A lane is a column waiting for one version: each version takes the leftmost lane waiting for it and
-// hands it to its first parent; merge parents get their own lanes. An edge's `to` null: parent not listed.
 export function layoutGraph(versions) {
     const index = new Map(versions.map((v, i) => [v.id, i]));
-    const waiting = []; // waiting[col] = id the lane is heading for, or null when free
+    const waiting = [];
     const rows = [];
     const edges = [];
     let width = 0;
@@ -22,7 +19,7 @@ export function layoutGraph(versions) {
             arriving.push(c); });
         const col = arriving.length ? arriving[0] : freeLane();
         for (const c of arriving)
-            waiting[c] = null; // every arriving lane ends at this dot
+            waiting[c] = null;
         rows.push({ id: v.id, col });
         width = Math.max(width, col + 1);
         v.parents.forEach((pid, k) => {
@@ -35,12 +32,10 @@ export function layoutGraph(versions) {
             edges.push({ from: row, to: index.has(pid) ? index.get(pid) : null, fromCol: col, lane, toCol: null });
         });
     });
-    // An edge ends in the parent's column, which is only known once the parent has been placed.
     for (const e of edges)
         e.toCol = e.to === null ? e.lane : rows[e.to].col;
     return { rows, edges, lanes: Math.max(width, 1) };
 }
-/** SVG path for one edge: leave the dot, glide to its lane, run down, glide into the parent. */
 export function edgePath(e, { colW, rowH, pad = colW / 2 }) {
     const x = (c) => pad + c * colW;
     const y = (r) => rowH * r + rowH / 2;
@@ -49,8 +44,8 @@ export function edgePath(e, { colW, rowH, pad = colW / 2 }) {
     if (e.to === null)
         return `M${x0} ${y0}${xl === x0 ? '' : ` L${xl} ${y0 + rowH / 2}`} L${xl} ${rowH * (e.from + 1) + rowH / 2}`;
     const x1 = x(e.toCol), y1 = y(e.to);
-    const yBend = y0 + rowH / 2; // just below the child
-    const yJoin = y1 - rowH / 2; // just above the parent
+    const yBend = y0 + rowH / 2;
+    const yJoin = y1 - rowH / 2;
     const bend = (xa, ya, xb, yb) => `C${xa} ${(ya + yb) / 2} ${xb} ${(ya + yb) / 2} ${xb} ${yb}`;
     let d = `M${x0} ${y0}`;
     d += xl === x0 ? ` L${xl} ${yBend}` : ` ${bend(x0, y0, xl, yBend)}`;
@@ -59,11 +54,9 @@ export function edgePath(e, { colW, rowH, pad = colW / 2 }) {
     d += xl === x1 ? ` L${x1} ${y1}` : ` ${bend(xl, Math.max(yJoin, yBend), x1, y1)}`;
     return d;
 }
-/** Only versions in `keep`, each parent replaced by its nearest kept ancestors (like `git log -- <path>`).
-  *  A parent missing from `versions` passes through: history goes on beyond what was loaded. */
 export function simplifyHistory(versions, keep) {
     const known = new Set(versions.map((v) => v.id));
-    const nearest = new Map(); // id -> the kept versions it stands for
+    const nearest = new Map();
     const through = (parents) => {
         const out = [];
         for (const p of parents) {
@@ -73,7 +66,6 @@ export function simplifyHistory(versions, keep) {
         }
         return out;
     };
-    // Parents come after their children, so walking from the end meets every parent first.
     for (let i = versions.length - 1; i >= 0; i--) {
         const v = versions[i];
         nearest.set(v.id, keep.has(v.id) ? [v.id] : through(v.parents));

@@ -1,5 +1,5 @@
 import { h, logoMark } from './dom.js';
-import { get, post, restoreSession, setUnauthorizedHandler, setPasskeyConfirmer, ApiError, forgetSeen } from './api.js';
+import { get, post, restoreSession, setUnauthorizedHandler, setPasskeyConfirmer, ApiError } from './api.js';
 import { confirmWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { loginView, projectsView } from './views.js';
 import { shareInView } from './sharein.js';
@@ -24,7 +24,6 @@ import { startOfflineScreen } from './offlinescreen.js';
 const app = document.getElementById('app');
 let user = null;
 let role = 'member';
-// A sync-only server with no node to show (instance.ts): no accounts or projects, only folders.
 let clientMode = false;
 function parseHash() {
     const raw = location.hash.replace(/^#/, '') || '/';
@@ -38,7 +37,6 @@ function parseHash() {
         return { view: 'invite', token: dec(inv[1]) };
     if (path === '/users')
         return { view: 'users' };
-    // Storage lives in settings, and nodes and folders on the sync page; the old addresses still land there.
     if (path === '/storage')
         return { view: 'settings', sub: 'storage' };
     if (path === '/nodes')
@@ -57,7 +55,6 @@ function parseHash() {
         return { view: 'welcome', sub: welcome[1] || '' };
     if (path === '/login')
         return { view: 'login' };
-    // Signing in with another node: here as the home node (a node asks), or back here with its answer.
     const vouch = /^\/vouch\/([0-9a-f]+)$/.exec(path);
     if (vouch)
         return { view: 'vouch', token: vouch[1] };
@@ -74,11 +71,10 @@ function parseHash() {
         return { view: 'share-in' };
     return { view: 'projects' };
 }
-// One banner for the page's life: its listener is added once, not on every render.
 let nodeBannerEl = null;
 function nodeBannerElement() {
     if (!nodeBannerEl) {
-        const when = h('span', { class: 'node-banner-when' });
+        const when = h('span', { class: 'node-banner-when', 'aria-live': 'off' });
         const retry = h('button', { type: 'button', class: 'linklike node-banner-retry', onclick: retryNow }, 'retry now');
         const what = h('span', { class: 'node-banner-what' });
         nodeBannerEl = h('div', { class: 'node-banner', role: 'status', hidden: true }, what, when, ' ', retry);
@@ -120,16 +116,13 @@ async function banner() {
             return h('div', { class: 'banner', role: 'status' }, 'ffmpeg was not found on this server, so audio waveforms and some image previews are unavailable. install it (for example, brew install ffmpeg) and restart.');
         }
     }
-    catch { /* status is optional */ }
+    catch { }
     return null;
 }
-// Built once per sign-in; each navigation builds the next page off-screen and swaps it in whole:
-// no blank moment, and the audio element (player.ts) is never touched.
 let frame = null;
 let renderSeq = 0;
 const KEPT_FOR = 'stemma:kept-for';
 const AUDIO = 'stemma-audio-v1';
-/** Tracks kept offline and files waiting from the share sheet belong to one person. */
 function forgetKept() {
     if (typeof caches !== 'undefined')
         caches.delete(AUDIO).catch(() => { });
@@ -138,9 +131,8 @@ function forgetKept() {
     try {
         localStorage.removeItem(KEPT_FOR);
     }
-    catch { /* storage is blocked */ }
+    catch { }
 }
-/** Someone signed in: what another person left kept on this device goes. */
 function keptBelongsTo(name) {
     try {
         const before = localStorage.getItem(KEPT_FOR);
@@ -148,18 +140,15 @@ function keptBelongsTo(name) {
             forgetKept();
         localStorage.setItem(KEPT_FOR, name);
     }
-    catch { /* storage is blocked, so nothing is kept either */ }
+    catch { }
 }
-/** Why what is kept stays: docs/architecture.md, "Offline listening". */
 function signedOut() {
     stopEvents();
     user = null;
     role = 'member';
     frame = null;
-    forgetSeen();
     resetPrefs();
     clearTrack();
-    // The next person on this device starts clean. (Named in sw.ts as well.)
     if (typeof caches !== 'undefined')
         caches.delete('stemma-data-v1').catch(() => { });
 }
@@ -167,7 +156,7 @@ function buildClientTopbar() {
     const folders = h('a', { href: '#/folders', class: 'toplink' }, 'folders');
     const setup = h('a', { href: '#/folders/setup', class: 'toplink' }, 'set up');
     const bar = h('header', { class: 'topbar' }, h('a', { href: '#/folders', class: 'brand' }, logoMark(), 'stemma'), h('nav', { 'aria-label': 'Main' }, folders, setup));
-    bar.setCurrent = (view, route) => {
+    bar.setCurrent = (_view, route) => {
         const on = route?.sub === 'setup' ? setup : folders;
         for (const a of [folders, setup]) {
             if (a === on)
@@ -178,7 +167,6 @@ function buildClientTopbar() {
     };
     return bar;
 }
-/** Admin mode is entered with a passkey at this computer and runs out; shows whether it is on. */
 function adminModeButton() {
     let left = 0;
     const btn = h('button', { type: 'button', class: 'button small admin-mode-btn' });
@@ -192,7 +180,7 @@ function adminModeButton() {
         try {
             left = (await get('/api/me')).admin_mode_secs || 0;
         }
-        catch { /* keeps what it knew */ }
+        catch { }
         paint();
     };
     btn.onclick = async () => {
@@ -211,8 +199,6 @@ function adminModeButton() {
     };
     paint();
     void refresh();
-    // Each top bar builds its own button; one left behind (signed out, signed in again) stops here
-    // rather than poll /api/me from a detached page.
     const timer = window.setInterval(() => {
         if (!btn.isConnected) {
             clearInterval(timer);
@@ -237,7 +223,7 @@ function buildTopbar() {
             try {
                 await toggleTheme();
             }
-            catch { /* stays as it was */ }
+            catch { }
             themeBtn.setAttribute('aria-label', themeLabel());
             themeBtn.title = themeLabel();
         } }, '◐');
@@ -245,7 +231,7 @@ function buildTopbar() {
             try {
                 await post('/api/logout');
             }
-            catch { /* already out */ }
+            catch { }
             signedOut();
             forgetKept();
             location.hash = '#/login';
@@ -263,7 +249,6 @@ function buildTopbar() {
     };
     return bar;
 }
-// A slow page shows a bar across the top (the old page stays up) so a click never looks ignored.
 let busyTimer;
 function setBusy(on) {
     clearTimeout(busyTimer);
@@ -286,8 +271,6 @@ async function render() {
         await renderPage();
     }
     catch (err) {
-        // Throws before a view's own error box (asking what this node is, restoring the session) end
-        // up here, not as an unhandled rejection with the busy bar left on.
         if (seq === renderSeq && !(err instanceof ApiError && err.status === 401)) {
             app.replaceChildren(h('div', { class: 'error-box' }, h('h2', null, 'something went wrong'), h('p', null, err.message)));
             frame = null;
@@ -298,25 +281,21 @@ async function render() {
             setBusy(false);
     }
 }
-/** For a computer with no store: whether it is signed in to a node. */
 const nodeConnected = () => get('/api/local/nodes').then((r) => r.nodes.length > 0, () => false);
 async function renderPage() {
     const seq = ++renderSeq;
     const stale = () => seq !== renderSeq;
     const route = parseHash();
-    setUploadContext(null); // only project pages accept drops (the project view sets it again)
-    stopWatching(); // a project page starts its own prefetching again; anything else needs none
+    setUploadContext(null);
+    stopWatching();
     if (route.view === 'invite' || route.view === 'login' || route.view === 'signin-from') {
         const page = h('div');
-        // Signing in doesn't reload the page, so apply this user's theme and highlight now.
         const done = async (r) => {
             user = r.user;
             role = r.role;
             keptBelongsTo(user);
             await loadPrefs();
-            // A page first loaded at a sign-in address has not asked what this node is yet.
             await loadInstance();
-            // A spent sign-in answer is replaced, so it stays out of the address bar and history.
             if (route.view === 'signin-from')
                 location.replace(takeAfterSignin());
             else
@@ -334,7 +313,6 @@ async function renderPage() {
         return;
     }
     if (clientMode && await nodeConnected()) {
-        // A node was connected from this page: it is an ordinary page of that node's now.
         clientMode = false;
         user = null;
         frame = null;
@@ -348,13 +326,10 @@ async function renderPage() {
             user = me.user;
             role = me.role;
             keptBelongsTo(user);
-            // Before any page reads a setting: the account's choices, not the defaults /theme.js guessed.
             await loadPrefs();
         }
         catch (err) {
             if (err instanceof ApiError && err.status === 503) {
-                // No node answers. A sync-only server with no node signed in has nothing else to show; otherwise
-                // (including a phone's service worker answering for a node) keep the page; the banner says offline.
                 if (inst.kind === 'client') {
                     if (!await nodeConnected())
                         clientMode = true;
@@ -362,13 +337,10 @@ async function renderPage() {
                 user = 'this computer';
             }
             else {
-                // A node asking this one to vouch waits until the person has signed in here.
-                // (From the route: by now the sign-out handler may already have moved the address to #/login.)
                 if (route.view === 'vouch')
                     rememberAfterSignin(`#/vouch/${route.token}`);
                 if (route.view === 'same-account')
                     rememberAfterSignin(`#/same-account/${route.token}`);
-                // Shared files wait in the browser, so signing in first loses nothing.
                 if (route.view === 'share-in')
                     rememberAfterSignin('#/share-in');
                 if (!stale())
@@ -383,22 +355,19 @@ async function renderPage() {
         location.hash = '#/folders';
         return;
     }
-    // Opened from another device: that device's folders are not this server's to see or change.
     if (route.view === 'folders' && !localFolders()) {
         location.replace('#/sync');
         return;
     }
-    // On a node the folders list is a section of the sync page (the drill-down screens keep their routes).
     if (route.view === 'folders' && !route.sub && !clientMode) {
         location.replace('#/sync/folders');
         return;
     }
     if (!clientMode)
         startEvents();
-    const main = h('main', { class: 'content' });
-    // Shown while the node is unreachable: folders still work, listings and previews are the ones kept.
+    const main = h('main', { class: 'content', tabindex: -1 });
     const nodeBanner = nodeBannerElement();
-    const notePending = frame ? null : banner(); // runs alongside the view's own requests
+    const notePending = frame ? null : banner();
     try {
         if (route.view === 'users' && !machineAdmin(role)) {
             location.replace('#/');
@@ -413,7 +382,6 @@ async function renderPage() {
         else if (route.view === 'sync')
             await syncHubView(main, (route.sub || 'overview'), { role, user }, render, stale);
         else if (route.view === 'folders' && !route.sub) {
-            // No node signed in: the folders already here, or for a new computer, what it is for.
             const { folders } = await get('/api/local/overview');
             if (!folders.length) {
                 location.replace('#/welcome');
@@ -454,29 +422,31 @@ async function renderPage() {
         app.replaceChildren(frame.topbar, page);
     }
     frame.topbar.setCurrent(route.view, route);
+    const hadPage = frame.page.childElementCount > 0;
     frame.page.replaceChildren(...[frame.note, nodeBanner, main].filter(Boolean));
+    const what = route.view === 'project' ? route.name : main.querySelector('h1')?.textContent;
+    document.title = what ? `${what} \u00b7 stemma` : 'stemma';
+    if (hadPage && (!document.activeElement || document.activeElement === document.body))
+        main.focus({ preventScroll: true });
     refreshDock();
 }
-// Offline support (sw.ts) needs HTTPS or localhost; without it the app works online only.
 async function startOfflineSupport() {
     if (!window.isSecureContext || !('serviceWorker' in navigator))
         return;
     try {
         await navigator.serviceWorker.register('/sw.js');
         const ready = await navigator.serviceWorker.ready;
-        // What loaded before the worker was in control, so even a first visit opens offline.
         const loaded = performance.getEntriesByType('resource').map((r) => new URL(r.name))
             .filter((u) => u.origin === location.origin && !u.pathname.startsWith('/api/') && u.pathname !== '/theme.js')
             .map((u) => u.pathname + u.search);
         ready.active?.postMessage({ shell: ['/', ...new Set(loaded)] });
         await navigator.storage?.persist?.();
     }
-    catch { /* none here (client mode), or the browser refused: online only */ }
+    catch { }
 }
 void startOfflineSupport();
 installGlobalDrop();
 setUnauthorizedHandler(() => { signedOut(); location.hash = '#/login'; });
-// Changes to this computer's settings need a passkey made here (only `localhost` can use one).
 async function confirmHere() {
     if (location.hostname !== 'localhost') {
         const here = `${location.protocol}//localhost${location.port ? `:${location.port}` : ''}`;

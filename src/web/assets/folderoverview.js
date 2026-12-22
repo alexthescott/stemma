@@ -18,8 +18,6 @@ function stateNoteBase(f) {
         default: return f.detail || '';
     }
 }
-// "checked N ago" stays current, and a look more than a minute old is redone when the person comes
-// back. One overview is watched at a time: a redraw replaces the previous watch first.
 const OVERVIEW_STALE_SECS = 60;
 let stopOverviewWatch = () => { };
 let lastOverviewReturn = 0;
@@ -47,7 +45,6 @@ export function watchOverview(root, checkedAt, label, redraw) {
     };
     document.addEventListener('visibilitychange', back);
     window.addEventListener('focus', back);
-    // Look again when the node says something changed, at most every 3 s, so a run of changes draws once.
     let lastPushed = 0;
     let later;
     const pushed = () => {
@@ -57,7 +54,6 @@ export function watchOverview(root, checkedAt, label, redraw) {
         }
         if (document.visibilityState !== 'visible')
             return;
-        // A plan the person has open (or just ran) stays until they close it: a redraw would wipe it.
         if (root.querySelector('.hub-plan-slot:not(:empty)'))
             return;
         const wait = lastPushed + 3_000 - Date.now();
@@ -65,7 +61,7 @@ export function watchOverview(root, checkedAt, label, redraw) {
             clearTimeout(later);
             later = setTimeout(pushed, wait);
             return;
-        } // the last change still gets drawn
+        }
         lastPushed = Date.now();
         redraw();
     };
@@ -99,9 +95,7 @@ export function folderAction(f, err, refresh) {
         return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, `follow ${f.merged_into}…`);
     return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'open');
 }
-// Called on every activity reading, so the rows agree with the band above them.
 export function markLiveRows(a) {
-    // By folder: two folders can follow one project, and only the one moving is "syncing".
     const busy = [...a.jobs.map((j) => j.folder), ...a.busy.map((b) => b.folder)];
     for (const tr of document.querySelectorAll('tr[data-dir]')) {
         const cell = tr.children[1];

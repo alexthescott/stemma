@@ -1,6 +1,7 @@
 import { h, plural } from './dom.js';
 import { ApiError, post } from './api.js';
-import type { UploadItem, UploadState, NamePlan } from './upload.js';
+import type { UploadState, NamePlan } from './upload.js';
+import type { UploadItem } from './uploadpick.js';
 import type { UploadSummary } from './model.js';
 
 

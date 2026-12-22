@@ -1,7 +1,4 @@
-// The page a share link opens (`/s/<token>`): a password, then the shared files to play. It is not
-// the app: it asks the node for nothing but this link, and keeps no sign-in.
 import { fmtDay } from './dom.js';
-// A chat app can cut or mangle a link; a stray `%` makes decodeURIComponent throw and left a blank page.
 const token = (() => { const raw = location.pathname.split('/')[2] || ''; try {
     return decodeURIComponent(raw);
 }
@@ -79,7 +76,6 @@ async function show(u) {
         const media = f.kind === 'audio' ? el('audio', { controls: true, preload: 'metadata', src: url(f.path) })
             : f.kind === 'image' ? el('img', { src: url(f.path), alt: name, class: 'share-image' }) : null;
         const dl = info.allow_download ? el('a', { class: 'button small', href: url(f.path, '&download=1') }, 'download') : null;
-        // The unlock lasts an hour: a player that stops working sends the visitor back to the password.
         media?.addEventListener('error', () => {
             void fetch(`${api('info')}?u=${encodeURIComponent(u)}`).then((r) => { if (r.status === 401)
                 gate('this page timed out or the link has ended. enter the password again.'); }, () => { });

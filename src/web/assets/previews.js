@@ -1,7 +1,5 @@
 import { raw } from './api.js';
 import { sleep } from './util.js';
-// Derived previews (thumbnails, waveforms, audio proxies) are generated lazily by
-// the server: 200 = ready, 202 = pending (poll), 424 = failed, 404 = unsupported.
 const MAX_CONCURRENT = 4;
 let active = 0;
 const waiting = [];
@@ -38,7 +36,7 @@ export async function fetchPreview(url, { tries = 60, delay = 1500, signal } = {
                 return { state: 'none' };
             if (res.status !== 202)
                 return { state: 'failed', status: res.status };
-            release(); // don't hold a slot while sleeping
+            release();
             await sleep(delay);
             await acquire();
         }
@@ -48,14 +46,10 @@ export async function fetchPreview(url, { tries = 60, delay = 1500, signal } = {
         release();
     }
 }
-/** `final`: the node's own lasting answer (ready, none, or a kept failure), not a missed
-  *  connection or timeout. */
 export async function loadThumbnail(img, url, onState) {
     onState?.('pending', false);
     const { state, res, status } = await fetchPreview(url);
     if (state === 'ready') {
-        // Read the body fully so the browser's HTTP cache keeps it (ETag + max-age), then let the
-        // <img> load from that cache. No Blob in JS memory and no blob: URLs to leak or re-decode.
         await res.arrayBuffer();
         img.decoding = 'async';
         img.src = url;
