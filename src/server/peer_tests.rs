@@ -1857,3 +1857,32 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
     .await;
     assert_ne!(r.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_pushed_chunk_and_file_list_may_be_larger_than_axums_default_body() {
+    let (w, bob, uid) = pushing_world().await;
+    Repo::open(&w.env.dd)
+        .unwrap()
+        .allow_push("bob", "album")
+        .unwrap();
+    // The largest chunk the store makes: a long silence never meets a cut point.
+    let data = vec![0u8; 4 * 1024 * 1024];
+    let id = crate::model::Hash::of(&data).to_hex();
+    let r = put_obj(&w, &bob, &uid, &id, "chunk", &data).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body.len());
+
+    // What closes a push of a long history: about 3 MB of version ids.
+    let ids: Vec<String> = (0..45_000u32)
+        .map(|i| crate::model::Hash::of(&i.to_le_bytes()).to_hex())
+        .collect();
+    let r = call(
+        &w.env,
+        &bob,
+        "POST",
+        &format!("/api/peer/projects/{uid}/push/finish"),
+        Some(json!({"snapshots": ids, "lines": []})),
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(r.json()["error"].as_str().is_some(), "read, then refused");
+}

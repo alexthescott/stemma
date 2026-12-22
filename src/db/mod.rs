@@ -598,6 +598,9 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
          PRAGMA mmap_size = 134217728;",
     )?;
     migrate(&mut conn)?;
+    // A transaction that reads first and writes later would fail at once, without waiting, when
+    // another process (the command line beside the server) wrote in between.
+    conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     Ok(conn)
 }
 

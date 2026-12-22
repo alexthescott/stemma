@@ -5,6 +5,7 @@ use super::testkit::{by, repo};
 use super::{gc_execute, gc_plan, verify, Repo, MAIN_LINE};
 use crate::ingest::{ingest_dir_reusing, IgnoreRules, Reuse};
 use crate::model::Hash;
+use crate::store::Located;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -273,4 +274,72 @@ fn share_space_turns_separate_copies_into_clones_only_after_a_dry_run_and_only_f
     // Nothing left to do the second time.
     let again = super::share_space(&dd, &r, &folder, true).unwrap();
     assert_eq!(again.chunks, 0);
+}
+
+/// Damage to a clone, or to a pointer into one, is reported like any other and the rest of the
+/// store is still checked; `quarantine` moves it aside so the content can be stored again.
+#[test]
+fn verify_reports_a_cut_off_clone_and_a_garbage_pointer_and_carries_on() {
+    let (d, mut r) = repo();
+    let folder = d.path().join("session");
+    session(&folder);
+    let pid = r.create_project("album").unwrap();
+    let (_, cloned) = snapshot(&mut r, pid, &folder);
+    if cloned == 0 {
+        return;
+    }
+    let root = d.path().join("store");
+    let store = crate::store::LooseFileStore::new(root.join("objects"), root.join("tmp")).unwrap();
+    let extents: Vec<Hash> = r
+        .blobs()
+        .list()
+        .unwrap()
+        .into_iter()
+        .filter(|id| matches!(store.locate(id), Ok(Some(Located::Extent { .. }))))
+        .collect();
+    let at = |id: &Hash| match store.locate(id).unwrap() {
+        Some(Located::Extent { pointer, file, .. }) => (pointer, file),
+        _ => panic!("not an extent"),
+    };
+    let garbled = extents[0];
+    let (pointer, garbled_file) = at(&garbled);
+    let cut = extents
+        .iter()
+        .map(|id| at(id).1)
+        .find(|f| *f != garbled_file)
+        .unwrap();
+    fs::write(&pointer, b"not a pointer").unwrap();
+    let mut perms = fs::metadata(&cut).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    fs::set_permissions(&cut, perms).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&cut)
+        .unwrap()
+        .set_len(100)
+        .unwrap();
+
+    let report = verify(&r, None).unwrap();
+    let damaged = report.damaged();
+    assert!(damaged.contains(&garbled), "{:?}", report.issues);
+    assert!(damaged.len() > 1, "the cut-off clone too");
+    assert!(r.blobs().list_sized().is_ok(), "the store can be measured");
+
+    let dd = crate::repo::DataDir::open(&root).unwrap();
+    let moved = crate::repo::quarantine(&dd, &damaged).unwrap();
+    assert_eq!(moved.len(), damaged.len());
+    snapshot_again(&r, &folder);
+    assert!(verify(&r, None).unwrap().is_ok(), "stored again");
+}
+
+fn snapshot_again(r: &Repo, dir: &Path) {
+    ingest_dir_reusing(
+        r.blobs(),
+        dir,
+        &IgnoreRules::default(),
+        &[],
+        &Reuse::nothing(),
+    )
+    .unwrap();
 }

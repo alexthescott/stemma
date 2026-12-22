@@ -136,6 +136,11 @@ pub fn quarantine(dd: &DataDir, ids: &[Hash]) -> Result<Vec<Hash>, RepoError> {
         let path = match store.locate(id).map_err(StoreError::from)? {
             None => continue,
             Some(Located::Loose(path)) => path,
+            Some(Located::BadPointer(pointer)) => {
+                move_aside(&dir, &pointer, &format!("{}.extent", id.to_hex()))?;
+                moved.push(*id);
+                continue;
+            }
             Some(Located::Extent {
                 pointer,
                 file,
@@ -250,6 +255,9 @@ impl Verifier<'_> {
             Err(StoreError::Missing(_)) => {
                 self.report.issues.push(Issue::MissingSnapshotObject(*sid));
             }
+            Err(StoreError::Corrupt(_)) => {
+                self.report.issues.push(Issue::CorruptSnapshotObject(*sid));
+            }
             Err(e) => return Err(e.into()),
             Ok(bytes) => match (Hash::of(&bytes) == *sid, Snapshot::decode(&bytes)) {
                 (true, Ok(on_disk)) => {
@@ -274,6 +282,8 @@ impl Verifier<'_> {
                 });
                 return Ok(None);
             }
+            // No bytes hash to a manifest id by accident, so this lands in the damaged arm below.
+            Err(StoreError::Corrupt(_)) => Vec::new(),
             Err(e) => return Err(e.into()),
             Ok(bytes) => bytes,
         };
@@ -301,12 +311,9 @@ impl Verifier<'_> {
                     path: entry.path.clone(),
                     chunk: *chunk,
                 }),
+                Err(StoreError::Corrupt(_)) => Some(corrupt(sid, entry, chunk)),
                 Err(e) => return Err(e.into()),
-                Ok(bytes) if Hash::of(&bytes) != *chunk => Some(Issue::CorruptChunk {
-                    snapshot: sid,
-                    path: entry.path.clone(),
-                    chunk: *chunk,
-                }),
+                Ok(bytes) if Hash::of(&bytes) != *chunk => Some(corrupt(sid, entry, chunk)),
                 Ok(bytes) => {
                     hasher.update(&bytes);
                     size += bytes.len() as u64;
@@ -327,5 +334,13 @@ impl Verifier<'_> {
             });
         }
         Ok(())
+    }
+}
+
+fn corrupt(snapshot: Hash, entry: &ManifestEntry, chunk: &Hash) -> Issue {
+    Issue::CorruptChunk {
+        snapshot,
+        path: entry.path.clone(),
+        chunk: *chunk,
     }
 }

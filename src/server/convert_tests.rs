@@ -277,3 +277,26 @@ async fn a_file_ffmpeg_cannot_read_fails_with_a_plain_message() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversion_counts_toward_the_storage_limit() {
+    if !can_make_mp3() {
+        return;
+    }
+    let c = cast().await;
+    let (tok, csrf) = c.e.admin().await;
+    let r = post(
+        &c.e.app,
+        "/api/storage/limit",
+        &tok,
+        &csrf,
+        json!({"limit_bytes": 10}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = start(&c.e.app, &c.owner, "take.wav", "mp3").await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    let s = finished(&c.e.app, &c.owner, r.json()["id"].as_str().unwrap()).await;
+    assert_eq!(s["state"], "failed");
+    assert!(s["error"].as_str().unwrap().contains("limit"), "{s}");
+}

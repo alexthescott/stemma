@@ -194,38 +194,7 @@ pub fn plan(base: &[Entry], theirs: &[Entry], mine: &BTreeMap<String, String>) -
 /// A name for their file kept beside mine: `kick.wav` -> `kick (sam).wav`, then `kick (sam 2).wav`
 /// if that is taken. Only the file name changes, never the folder.
 pub fn both_name(path: &str, label: &str, taken: &dyn Fn(&str) -> bool) -> String {
-    let (dir, file) = match path.rfind('/') {
-        Some(i) => (&path[..=i], &path[i + 1..]),
-        None => ("", path),
-    };
-    // A leading dot is part of the name (".gitignore"), not an extension.
-    let (stem, ext) = match file.rfind('.') {
-        Some(i) if i > 0 => (&file[..i], &file[i..]),
-        _ => (file, ""),
-    };
-    let label: String = label
-        .chars()
-        .map(|c| {
-            if c.is_control() || "/\\:*?\"<>|".contains(c) {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let mut n = 1;
-    loop {
-        let tag = if n == 1 {
-            label.clone()
-        } else {
-            format!("{label} {n}")
-        };
-        let candidate = format!("{dir}{stem} ({tag}){ext}");
-        if !taken(&candidate) {
-            return candidate;
-        }
-        n += 1;
-    }
+    crate::ingest::beside_name(path, label, taken)
 }
 
 /// `label` names the other side in kept-both file names. Every conflict needs a choice.

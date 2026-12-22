@@ -112,7 +112,8 @@ pub trait BlobStore: Send + Sync {
         for id in self.list()? {
             match self.stat(&id) {
                 Ok(st) => out.push((id, st.size)),
-                Err(StoreError::Missing(_)) => {}
+                // Damage is for `verify` to report; it must not stop the store being measured.
+                Err(StoreError::Missing(_) | StoreError::Corrupt(_)) => {}
                 Err(e) => return Err(e),
             }
         }

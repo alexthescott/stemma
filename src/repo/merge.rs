@@ -159,27 +159,7 @@ pub fn fit_dirs(dirs: Vec<String>, entries: &[ManifestEntry]) -> Vec<String> {
 
 /// `dir/name (from alt).wav`, `dir/name (from alt 2).wav` ... first one not already taken.
 pub fn conflict_copy_name(path: &str, label: &str, taken: &HashSet<String>) -> String {
-    let (dir, file) = match path.rsplit_once('/') {
-        Some((d, f)) => (format!("{d}/"), f),
-        None => (String::new(), path),
-    };
-    let (stem, ext) = match file.rfind('.') {
-        Some(i) if i > 0 => (&file[..i], &file[i..]),
-        _ => (file, ""),
-    };
-    let mut n = 1;
-    loop {
-        let tag = if n == 1 {
-            format!("from {label}")
-        } else {
-            format!("from {label} {n}")
-        };
-        let candidate = format!("{dir}{stem} ({tag}){ext}");
-        if !taken.contains(&candidate) {
-            return candidate;
-        }
-        n += 1;
-    }
+    crate::ingest::beside_name(path, &format!("from {label}"), &|n| taken.contains(n))
 }
 
 impl Repo {
@@ -330,19 +310,34 @@ impl Repo {
     /// Only allowed when the line's head is part of `to`'s history (or the line is empty).
     pub fn fast_forward(&mut self, project: ProjectId, line: &str, to: &Hash) -> Result<()> {
         self.ensure_local_line(project, line)?;
-        if let Some(head) = self.line_head(project, line)? {
+        let head = self.line_head(project, line)?;
+        if let Some(head) = head {
             if !self.is_ancestor(&head, to)? {
                 return Err(RepoError::Invalid(format!(
                     "line {line:?} has changes the target lacks; it can't be fast-forwarded"
                 )));
             }
         }
+        self.move_head(project, line, head, to)
+    }
+
+    /// Points `line` at `to`, unless its head is no longer `from` (another process moved it).
+    pub(super) fn move_head(
+        &mut self,
+        project: ProjectId,
+        line: &str,
+        from: Option<Hash>,
+        to: &Hash,
+    ) -> Result<()> {
         let n = self.conn.execute(
-            "UPDATE lines SET head_snapshot_id = ?1 WHERE project_id = ?2 AND name = ?3",
-            params![to.to_hex(), project, line],
+            "UPDATE lines SET head_snapshot_id = ?1
+             WHERE project_id = ?2 AND name = ?3 AND head_snapshot_id IS ?4",
+            params![to.to_hex(), project, line, from.map(Hash::to_hex)],
         )?;
         if n == 0 {
-            return Err(RepoError::NotFound(format!("line {line:?}")));
+            return Err(RepoError::Invalid(format!(
+                "line {line:?} changed meanwhile; try again"
+            )));
         }
         Ok(())
     }
@@ -379,7 +374,8 @@ impl Repo {
                     &self.manifest_of(&preview.theirs)?,
                 );
                 let manifest = resolve(result, resolutions, from)?;
-                let snapshot = self.commit_merge(project, into, preview.theirs, &manifest, info)?;
+                let snapshot =
+                    self.commit_merge(project, into, [ours, preview.theirs], &manifest, info)?;
                 Ok(MergeOutcome {
                     snapshot,
                     fast_forward: false,

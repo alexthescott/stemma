@@ -151,8 +151,15 @@ impl Removed {
     }
 }
 
-fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    crate::parallel::map(items, FETCH_THREADS, f)
+/// Results in item order, or the first failure: after one, nothing more is asked of the peer.
+fn par_fetch<T: Sync, R: Send>(
+    items: &[T],
+    f: impl Fn(&T) -> Result<R, Failure> + Sync,
+) -> Result<Vec<R>, Failure> {
+    crate::parallel::try_map(items, FETCH_THREADS, f)
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// One project on the peer, read through `src`.
@@ -206,14 +213,14 @@ impl Remote<'_> {
         on_done: &(dyn Fn(u64) + Sync),
     ) -> Result<u64, Failure> {
         let total = std::sync::atomic::AtomicU64::new(0);
-        let results = par_map(todo, |(chunk, via)| {
+        let results = par_fetch(todo, |(chunk, via)| {
             let bytes = self.object(chunk, via, MAX_CHUNK_BYTES)?;
             blobs.put(&bytes)?;
             let n = bytes.len() as u64;
             on_done(total.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n);
-            Ok::<u64, Failure>(n)
-        });
-        results.into_iter().sum()
+            Ok(n)
+        })?;
+        Ok(results.into_iter().sum())
     }
 
     /// Also fetches every ancestor not in `here`.
@@ -234,17 +241,17 @@ impl Remote<'_> {
                     todo.push(id);
                 }
             }
-            let results = par_map(&todo, |id| {
+            let results = par_fetch(&todo, |id| {
                 self.object(id, id, MAX_SNAPSHOT_BYTES)
                     .and_then(|b| Snapshot::decode(&b).map(|s| (b, s)).map_err(Failure::from))
-            });
+            })?;
             if fetched.len() + todo.len() > MAX_PULL_SNAPSHOTS {
                 return Err(format!(
                     "the peer's history is longer than {MAX_PULL_SNAPSHOTS} versions; nothing was recorded"
                 ).into());
             }
             for (id, r) in todo.iter().zip(results) {
-                let (bytes, snap) = r?;
+                let (bytes, snap) = r;
                 if fetch == Fetch::Store {
                     repo.blobs().put(&bytes)?;
                 }
@@ -272,7 +279,15 @@ impl Remote<'_> {
             .keys()
             .map(|c| estimate.get(c).copied().unwrap_or(0))
             .sum();
-        let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
+        // Version by version: the peer keeps the file lists of only a few versions at hand, and
+        // asking in no order makes it read one again for nearly every chunk.
+        let order: HashMap<Hash, usize> = snaps
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| (*id, i))
+            .collect();
+        let mut todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
+        todo.sort_unstable_by_key(|(_, via)| order.get(via).copied());
         on_progress(0, expected);
         let bytes = self.chunks(blobs, &todo, &|done| on_progress(done, expected))?;
         Ok((todo.len(), bytes))
@@ -287,7 +302,7 @@ impl Remote<'_> {
         snaps: &[(Hash, Snapshot)],
         fetch: Fetch,
     ) -> Result<(HashMap<Hash, Hash>, HashMap<Hash, u64>), Failure> {
-        let manifests = par_map(snaps, |(id, s)| {
+        let manifests = par_fetch(snaps, |(id, s)| {
             self.object(&s.manifest_id, id, MAX_MANIFEST_BYTES)
                 .and_then(|b| {
                     let m = Manifest::decode(&b)?;
@@ -295,15 +310,15 @@ impl Remote<'_> {
                     if fetch == Fetch::Store {
                         blobs.put(&b)?;
                     }
-                    Ok::<Manifest, Failure>(m)
+                    Ok(m)
                 })
-        });
+        })?;
         let mut chunk_via: HashMap<Hash, Hash> = HashMap::new();
         let mut estimate: HashMap<Hash, u64> = HashMap::new();
         // Versions share most of their chunks; look each one up once, not once per version.
         let mut checked: HashSet<Hash> = HashSet::new();
         for ((id, _), m) in snaps.iter().zip(manifests) {
-            for entry in m?.entries() {
+            for entry in m.entries() {
                 let per_chunk = entry.size / (entry.chunks.len().max(1) as u64);
                 for c in &entry.chunks {
                     if checked.insert(*c) && !blobs.has(c)? {

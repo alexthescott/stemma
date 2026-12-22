@@ -241,3 +241,46 @@ async fn too_much_text_is_refused() {
     .await;
     assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+#[tokio::test]
+async fn a_text_edit_over_two_megabytes_is_saved() {
+    let w = world().await;
+    let base = full_head(&w.e.app, &w.olga, "main").await;
+    let text = "a line of lyrics\n".repeat(200_000); // 3.4 MB, more as JSON
+    let r = save(
+        &w.e.app,
+        &w.olga,
+        json!({"line": "main", "base": base, "ops": [{"op": "write", "path": "long.txt", "content": text}]}),
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{:?}",
+        String::from_utf8_lossy(&r.body)
+    );
+}
+
+#[tokio::test]
+async fn text_edits_count_toward_the_storage_limit() {
+    let w = world().await;
+    let (tok, csrf) = w.e.admin().await;
+    let r = post(
+        &w.e.app,
+        "/api/storage/limit",
+        &tok,
+        &csrf,
+        json!({"limit_bytes": 10}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let base = full_head(&w.e.app, &w.olga, "main").await;
+    let r = save(
+        &w.e.app,
+        &w.olga,
+        json!({"line": "main", "base": base, "ops": [{"op": "write", "path": "new.txt", "content": "more words"}]}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(full_head(&w.e.app, &w.olga, "main").await, base);
+}

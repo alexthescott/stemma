@@ -11,7 +11,7 @@ use crate::model::{Hash, Manifest, ManifestEntry, Snapshot};
 use crate::repo::CommitInfo;
 use rusqlite::{params, OptionalExtension};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 #[derive(Debug, Default)]
 pub struct PurgePlan {
@@ -196,7 +196,7 @@ impl Repo {
             kept.into_iter().cloned().collect(),
             surviving_dirs(&manifest, &patterns),
         )?;
-        self.commit(project, line, &new, info)
+        self.commit_onto(project, line, Some(head), &new, info)
     }
 
     /// Changes nothing. `protect`: objects that must not be freed (e.g. chunks of uploads in
@@ -632,23 +632,13 @@ impl Repo {
 
     /// Deletes the planned garbage, except objects written within `grace`.
     fn free_garbage(&self, garbage: &[Hash], grace: Duration) -> Result<Purged> {
-        let mut done = Purged::default();
-        let t = SystemTime::now();
-        for id in garbage {
-            let Ok(stat) = self.blobs().stat(id) else {
-                continue;
-            };
-            let age = t.duration_since(stat.modified).unwrap_or(Duration::ZERO);
-            if age < grace {
-                done.too_young += 1;
-            } else if self.blobs().delete(id)? {
-                done.objects_removed += 1;
-                done.bytes_freed += stat.size;
-            }
-        }
-        // Clones whose every chunk just went (docs/spec.md §5, "File objects").
-        self.blobs().release_unused(grace)?;
-        Ok(done)
+        let gone = super::gc::remove_objects(self, garbage.iter().copied(), grace)?;
+        Ok(Purged {
+            objects_removed: gone.objects,
+            bytes_freed: gone.bytes,
+            too_young: gone.too_young,
+            ..Default::default()
+        })
     }
 
     fn matched_files_held_by(

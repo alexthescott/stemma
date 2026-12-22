@@ -175,6 +175,38 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(joined)
 }
 
+/// A free name for a copy kept beside `path`: `a/kick.wav` -> `a/kick (tag).wav`, then
+/// `a/kick (tag 2).wav`. Only the file name changes: a `/` in the tag (line names may have one)
+/// must not make a folder, nor any character Windows refuses.
+pub fn beside_name(path: &str, tag: &str, taken: &dyn Fn(&str) -> bool) -> String {
+    let (dir, file) = match path.rfind('/') {
+        Some(i) => (&path[..=i], &path[i + 1..]),
+        None => ("", path),
+    };
+    // A leading dot is part of the name (".gitignore"), not an extension.
+    let (stem, ext) = match file.rfind('.') {
+        Some(i) if i > 0 => (&file[..i], &file[i..]),
+        _ => (file, ""),
+    };
+    let tag: String = tag
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    (1..)
+        .map(|n| match n {
+            1 => format!("{dir}{stem} ({tag}){ext}"),
+            n => format!("{dir}{stem} ({tag} {n}){ext}"),
+        })
+        .find(|name| !taken(name))
+        .unwrap_or_else(|| path.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

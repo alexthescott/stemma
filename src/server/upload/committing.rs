@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::HashSet;
 
 #[derive(Deserialize)]
 pub struct CommitBody {
@@ -27,6 +28,8 @@ pub struct CommitBody {
 enum Outcome {
     Problems(Vec<String>),
     NoChanges,
+    /// Received files whose content has since left the store: they must be sent again.
+    Gone(HashSet<String>),
     /// The line moved: its head now (None if the client thought it had versions and it has none).
     Moved(Option<Hash>),
     Done {
@@ -87,22 +90,27 @@ pub async fn commit(
 ) -> ApiResult<Response> {
     let req = CommitRequest::parse(body)?;
     // Claim the session so a double-click can't commit twice; put it back unless it succeeded.
-    let up = {
-        let mut map = state.0.uploads.lock();
-        if !map.get(&id).is_some_and(|u| u.user_id == sess.user_id) {
-            return Err(not_found());
-        }
-        map.remove(&id).ok_or_else(not_found)?
-    };
+    let up = state
+        .0
+        .uploads
+        .claim(&id, sess.user_id)
+        .ok_or_else(not_found)?;
     // The put-back runs in the blocking task, which finishes even if this request is dropped
     // (the client gave up mid-commit): a failed commit must leave the upload there to retry.
     let st = state.clone();
     let outcome = state
         .with_repo(move |r| {
             let out = save_upload(r, &up, req, &sess);
-            if !matches!(out, Ok(Outcome::Done { .. })) {
-                st.0.uploads.lock().insert(id, up);
-            }
+            let put_back = match &out {
+                Ok(Outcome::Done { .. }) => None,
+                Ok(Outcome::Gone(paths)) => {
+                    let mut left = (*up).clone();
+                    left.files.retain(|p, _| !paths.contains(p));
+                    Some(left)
+                }
+                _ => Some((*up).clone()),
+            };
+            st.0.uploads.unclaim(&id, put_back);
             out
         })
         .await;
@@ -150,6 +158,10 @@ fn save_upload(
     if !p.diff.changed() {
         return Ok(Outcome::NoChanges);
     }
+    let gone = gone_files(r, up, &p.diff)?;
+    if !gone.is_empty() {
+        return Ok(Outcome::Gone(gone));
+    }
     let mut target = up.line.clone();
     let mut branched = false;
     if let Some(from) = branch_from {
@@ -168,9 +180,10 @@ fn save_upload(
         req.message
     };
     let manifest = Manifest::with_dirs(p.entries, p.dirs).map_err(RepoError::from)?;
-    let snapshot = r.commit(
+    let snapshot = r.commit_onto(
         pid,
         &target,
+        based_on,
         &manifest,
         CommitInfo {
             author: &sess.name,
@@ -183,6 +196,25 @@ fn save_upload(
         line: target,
         branched,
     })
+}
+
+/// New or changed files whose content is not in the store after all: a purge or `gc` can take a
+/// chunk between the moment an upload adopted it and this save. (Unchanged files are held by the
+/// version being replaced.)
+fn gone_files(r: &Repo, up: &Upload, diff: &Diff) -> Result<HashSet<String>, RepoError> {
+    let mut gone = HashSet::new();
+    for path in diff.added.iter().chain(&diff.modified) {
+        let Some(f) = up.files.get(path) else {
+            continue;
+        };
+        for c in &f.chunks {
+            if !r.blobs().has(c)? {
+                gone.insert(path.clone());
+                break;
+            }
+        }
+    }
+    Ok(gone)
 }
 
 /// `<line>-diverged-<first 8 of from>`, with `-2`, `-3`, ... if that line exists already.
@@ -216,6 +248,11 @@ fn outcome_response(outcome: Outcome) -> ApiResult<Response> {
         Outcome::NoChanges => Err(ApiError::conflict(
             "no changes: this upload matches the current version",
         )),
+        Outcome::Gone(paths) => Err(ApiError::conflict(format!(
+            "{} of the uploaded files are no longer on this node, so nothing was saved; upload \
+             them again",
+            paths.len()
+        ))),
         Outcome::Moved(head) => Ok((
             StatusCode::CONFLICT,
             Json(json!({

@@ -22,6 +22,8 @@ use serde_json::json;
 /// Largest text file the browser may write in one go, and the most text one save may carry.
 pub const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TOTAL_TEXT_BYTES: usize = 32 * 1024 * 1024;
+/// The request that carries it: JSON can double text (quotes, newlines), plus room for the paths.
+pub const MAX_EDIT_BODY: usize = 2 * MAX_TOTAL_TEXT_BYTES + 4 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
@@ -94,7 +96,6 @@ async fn store_text(
     who: Who,
     project: &str,
 ) -> ApiResult<Vec<EditOp>> {
-    let mut total = 0usize;
     let mut out = Vec::with_capacity(ops.len());
     for op in ops {
         out.push(match op {
@@ -114,13 +115,6 @@ async fn store_text(
                 }
             }
             OpBody::Write { path, content } => {
-                total += content.len();
-                if content.len() > MAX_TEXT_BYTES || total > MAX_TOTAL_TEXT_BYTES {
-                    return Err(ApiError::new(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        "that is too much text to save from the browser; upload it as a file instead",
-                    ));
-                }
                 let st = state.clone();
                 let rec = blocking(move || ingest_reader(st.blobs(), content.as_bytes())).await??;
                 EditOp::Write {
@@ -135,6 +129,22 @@ async fn store_text(
         });
     }
     Ok(out)
+}
+
+/// How much text the edits write, refusing more than a browser save may carry.
+fn text_bytes(ops: &[OpBody]) -> ApiResult<u64> {
+    let sizes = ops.iter().filter_map(|op| match op {
+        OpBody::Write { content, .. } => Some(content.len()),
+        _ => None,
+    });
+    let total: usize = sizes.clone().sum();
+    if total > MAX_TOTAL_TEXT_BYTES || sizes.clone().any(|n| n > MAX_TEXT_BYTES) {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "that is too much text to save from the browser; upload it as a file instead",
+        ));
+    }
+    Ok(total as u64)
 }
 
 struct Save {
@@ -204,9 +214,10 @@ impl Save {
         } else {
             message
         };
-        let snapshot = r.commit(
+        let snapshot = r.commit_onto(
             pid,
             &line,
+            head,
             &manifest,
             CommitInfo {
                 author: &author,
@@ -238,7 +249,15 @@ pub async fn edit(
         })
         .await?;
 
-    let ops = store_text(&state, body.ops, sess.who(), &project).await?;
+    let text = text_bytes(&body.ops)?;
+    state.reserve_room(text).await?;
+    let ops = match store_text(&state, body.ops, sess.who(), &project).await {
+        Ok(ops) => ops,
+        Err(e) => {
+            state.release_room(text);
+            return Err(e);
+        }
+    };
     let save = Save {
         project,
         uid: sess.user_id,

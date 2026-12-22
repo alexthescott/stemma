@@ -1,5 +1,6 @@
 use super::access_tests::world;
 use super::tests::*;
+use crate::repo::Repo;
 use axum::http::{Method, StatusCode};
 use axum::Router;
 use serde_json::{json, Value};
@@ -345,4 +346,55 @@ async fn comments_sit_inside_the_track_and_replies_go_one_level_deep() {
         .map(|n| n["text"].as_str().unwrap())
         .collect();
     assert_eq!(left, ["right at the end"]);
+}
+
+#[tokio::test]
+async fn erasing_files_or_the_project_removes_their_previews() {
+    for whole_project in [false, true] {
+        let w = world().await;
+        let content = crate::model::Hash::of(b"preview me").to_hex();
+        Repo::open(&w.e.dd)
+            .map(|mut r| {
+                let pid = r.project_id("shared").unwrap();
+                crate::repo::testkit::commit_files(
+                    &mut r,
+                    pid,
+                    "main",
+                    &[("p.wav", b"preview me")],
+                );
+            })
+            .unwrap();
+        let dir = w.e.dd.previews_dir().join(&content[..2]);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!(
+            "{content}.{}.json",
+            crate::preview::Kind::ALL[0].as_str()
+        ));
+        std::fs::write(&file, b"{}").unwrap();
+        let r = if whole_project {
+            delete_as(
+                &w.e.app,
+                "/api/projects/shared?confirm=shared",
+                &w.olga.0,
+                &w.olga.1,
+            )
+            .await
+        } else {
+            post(
+                &w.e.app,
+                "/api/projects/shared/purge",
+                &w.olga.0,
+                &w.olga.1,
+                json!({"paths": ["p.wav"], "confirm": "shared"}),
+            )
+            .await
+        };
+        assert_eq!(
+            r.status,
+            StatusCode::OK,
+            "{:?}",
+            String::from_utf8_lossy(&r.body)
+        );
+        assert!(!file.exists(), "whole project: {whole_project}");
+    }
 }

@@ -7,7 +7,7 @@ use crate::db::QueryAll;
 use crate::model::Hash;
 use rusqlite::params;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct DeletePlan {
@@ -98,6 +98,7 @@ impl Repo {
             "file_labels",
             "file_notes",
             "file_favorites",
+            "file_listens",
             "project_folder_items",
             "project_covers",
             "peer_projects",
@@ -129,6 +130,7 @@ impl Repo {
         let plan = self.plan_delete_project(project)?;
         let keep: BTreeSet<&str> = plan.rehome.iter().map(|(s, _)| s.as_str()).collect();
         let mut candidates: BTreeSet<Hash> = BTreeSet::new();
+        let mut files: BTreeSet<Hash> = BTreeSet::new();
         let mut unreadable = false;
         for snap in plan.owned.iter().filter(|s| !keep.contains(s.as_str())) {
             let Ok(id) = snap.parse::<Hash>() else {
@@ -142,6 +144,7 @@ impl Repo {
                     }
                     for e in m.entries() {
                         candidates.extend(e.chunks.iter().copied());
+                        files.insert(e.file_hash);
                     }
                 }
                 // Can't see what it owned: leave its files for `stemma gc`. The delete itself still
@@ -156,12 +159,9 @@ impl Repo {
             ..Default::default()
         };
         candidates.retain(|c| !protect.contains(c));
-        if candidates.is_empty() {
-            return Ok((plan, report));
-        }
         // Whatever the remaining history still reaches is not ours to remove.
         for sid in self.all_snapshot_ids()? {
-            if candidates.is_empty() {
+            if candidates.is_empty() && files.is_empty() {
                 break;
             }
             candidates.remove(&sid);
@@ -174,6 +174,7 @@ impl Repo {
             candidates.remove(&manifest_id);
             if let Ok(m) = self.manifest_of(&sid) {
                 for e in m.entries() {
+                    files.remove(&e.file_hash);
                     for c in &e.chunks {
                         candidates.remove(c);
                     }
@@ -185,21 +186,11 @@ impl Repo {
                 return Ok((plan, report));
             }
         }
-        let now = SystemTime::now();
-        for id in candidates {
-            let Ok(stat) = self.blobs().stat(&id) else {
-                continue; // already gone
-            };
-            let age = now.duration_since(stat.modified).unwrap_or(Duration::ZERO);
-            if age < grace {
-                report.too_young += 1;
-            } else if self.blobs().delete(&id)? {
-                report.objects_removed += 1;
-                report.bytes_freed += stat.size;
-            }
-        }
-        // Clones whose every chunk just went (docs/spec.md §5, "File objects").
-        self.blobs().release_unused(grace)?;
+        let gone = super::gc::remove_objects(self, candidates, grace)?;
+        report.objects_removed = gone.objects;
+        report.bytes_freed = gone.bytes;
+        report.too_young = gone.too_young;
+        report.unreferenced_files = files.into_iter().collect();
         Ok((plan, report))
     }
 }
@@ -212,6 +203,8 @@ pub struct Reclaimed {
     pub too_young: usize,
     /// Some of the project's own objects could not be read, so their files were left for `gc`.
     pub incomplete: bool,
+    /// Contents no version holds any more: their previews should go too.
+    pub unreferenced_files: Vec<Hash>,
     /// Set when nothing could safely be removed, with the reason.
     pub skipped: Option<String>,
 }

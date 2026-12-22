@@ -2,32 +2,16 @@ use crate::locks::LockOrRecover;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-/// Results come back in item order, whatever the timing.
-pub fn map<T: Sync, R: Send>(items: &[T], threads: usize, job: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    claim_in_order(items, threads, |_| false, job)
-        .into_iter()
-        .map(|r| r.expect("nothing asks to stop, so every item ran"))
-        .collect()
-}
-
-/// Once a job returns `Err` no further item starts; running ones finish, unstarted are `None`.
+/// Results come back in item order, whatever the timing. Once a job returns `Err` no further item
+/// starts; running ones finish, unstarted are `None`.
 pub fn try_map<T: Sync, R: Send, E: Send>(
     items: &[T],
     threads: usize,
     job: impl Fn(&T) -> Result<R, E> + Sync,
 ) -> Vec<Option<Result<R, E>>> {
-    claim_in_order(items, threads, Result::is_err, job)
-}
-
-fn claim_in_order<T: Sync, R: Send>(
-    items: &[T],
-    threads: usize,
-    stop: impl Fn(&R) -> bool + Sync,
-    job: impl Fn(&T) -> R + Sync,
-) -> Vec<Option<R>> {
     let next = AtomicUsize::new(0);
     let stopped = AtomicBool::new(false);
-    let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let slots: Vec<Mutex<Option<Result<R, E>>>> = items.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|scope| {
         for _ in 0..threads.clamp(1, items.len().max(1)) {
             scope.spawn(|| {
@@ -35,7 +19,7 @@ fn claim_in_order<T: Sync, R: Send>(
                     let i = next.fetch_add(1, Ordering::SeqCst);
                     let Some(item) = items.get(i) else { return };
                     let result = job(item);
-                    if stop(&result) {
+                    if result.is_err() {
                         stopped.store(true, Ordering::SeqCst);
                     }
                     *slots[i].lock_or_recover() = Some(result);
@@ -88,18 +72,20 @@ mod tests {
     #[test]
     fn results_come_back_in_item_order() {
         let items: Vec<u64> = (0..200).collect();
-        let out = map(&items, 8, |n| {
+        let out = try_map(&items, 8, |n| {
             // Earlier items take longer, so completion order is the reverse of item order.
             std::thread::sleep(std::time::Duration::from_micros(200 - n));
-            n * 2
+            Ok::<_, ()>(n * 2)
         });
+        let out: Vec<_> = out.into_iter().map(|r| r.unwrap().unwrap()).collect();
         assert_eq!(out, (0..200).map(|n| n * 2).collect::<Vec<_>>());
     }
 
     #[test]
     fn no_items_and_one_thread_are_fine() {
-        assert_empty!(map(&Vec::<u8>::new(), 4, |n| *n));
-        assert_eq!(map(&[1, 2, 3], 0, |n| n + 1), vec![2, 3, 4]);
+        assert_empty!(try_map(&Vec::<u8>::new(), 4, |n| Ok::<_, ()>(*n)));
+        let out = try_map(&[1, 2, 3], 0, |n| Ok::<_, ()>(n + 1));
+        assert_eq!(out, [2, 3, 4].map(|n| Some(Ok(n))));
     }
 
     #[test]

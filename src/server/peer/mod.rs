@@ -16,7 +16,7 @@ use crate::repo::Peer;
 use crate::repo::{ProjectId, RepoError};
 use crate::server::error::blocking;
 use axum::body::Body;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
@@ -82,6 +82,9 @@ pub fn routes(state: AppState) -> Router<AppState> {
             "/api/peer/projects/{uid}/push/finish",
             post(received::push_finish),
         )
+        // `require_peer` has already bounded and buffered the body (`body_limit`); axum's own 2 MiB
+        // default would refuse the larger chunks and file lists of a push.
+        .layer(DefaultBodyLimit::disable())
         .layer(middleware::from_fn_with_state(state, require_peer));
     Router::new()
         .route("/api/peer/pair", post(pair))

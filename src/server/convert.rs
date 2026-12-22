@@ -93,6 +93,19 @@ impl Conversions {
         }
     }
 
+    /// Chunks of finished conversions nobody has saved or downloaded yet; see
+    /// `Uploads::staged_chunks`.
+    pub(super) fn kept_chunks(&self) -> Vec<crate::model::Hash> {
+        let all = self.all.lock_or_recover();
+        all.values()
+            .filter_map(|c| match &*c.phase.lock_or_recover() {
+                Phase::Done(rec) => Some(rec.chunks.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
     fn add(&self, id: String, conv: Arc<Conversion>) -> ApiResult<()> {
         let mut all = self.all.lock_or_recover();
         all.retain(|_, c| c.created.elapsed() < TTL);
@@ -271,7 +284,7 @@ pub async fn start(
 
 /// ffmpeg's own words go to the log; the person gets a sentence.
 fn shown_failure(msg: &str) -> String {
-    if msg.starts_with("this file has no sound") {
+    if msg.starts_with("this file has no sound") || msg.starts_with("Not enough room") {
         msg.to_owned()
     } else {
         "ffmpeg couldn't convert this file".to_owned()
@@ -315,7 +328,14 @@ fn run(state: &AppState, conv: &Conversion, job: &Job) -> Result<FileRecord, Str
         )
         .map_err(|e| e.to_string())?;
         let made = std::fs::File::open(&output).map_err(|e| e.to_string())?;
-        ingest_reader(state.blobs(), BufReader::new(made)).map_err(|e| e.to_string())
+        let size = made.metadata().map_err(|e| e.to_string())?.len();
+        tokio::runtime::Handle::current()
+            .block_on(state.reserve_room(size))
+            .map_err(|e| e.message)?;
+        ingest_reader(state.blobs(), BufReader::new(made)).map_err(|e| {
+            state.release_room(size);
+            e.to_string()
+        })
     })();
     let _ = std::fs::remove_file(&input);
     let _ = std::fs::remove_file(&output);

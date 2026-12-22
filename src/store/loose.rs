@@ -107,9 +107,9 @@ impl LooseFileStore {
         let pointer = self.extent_path(id);
         match fs::read(&pointer) {
             Ok(bytes) => {
-                let extent = Extent::decode(&bytes).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "damaged extent pointer")
-                })?;
+                let Some(extent) = Extent::decode(&bytes) else {
+                    return Ok(Some(Located::BadPointer(pointer)));
+                };
                 Ok(Some(Located::Extent {
                     file: self.file_path(&extent.file),
                     pointer,
@@ -723,7 +723,9 @@ impl LooseFileStore {
     /// The chunk is already held as an extent; its pointer's age is refreshed for gc's grace.
     fn extent_held(&self, id: &Hash) -> bool {
         let pointer = self.extent_path(id);
-        pointer.is_file() && (touch(&pointer).is_ok() || pointer.is_file())
+        // A damaged pointer holds nothing: the chunk is stored again, loose.
+        fs::read(&pointer).is_ok_and(|b| Extent::decode(&b).is_some())
+            && (touch(&pointer).is_ok() || pointer.is_file())
     }
 }
 
@@ -768,6 +770,8 @@ fn chunk_ranges(reader: impl Read) -> Result<Chunked, StoreError> {
 
 /// Where a held object lives.
 pub enum Located {
+    /// A pointer whose own bytes are damaged, so what it named is unknown.
+    BadPointer(PathBuf),
     Loose(PathBuf),
     Extent {
         pointer: PathBuf,

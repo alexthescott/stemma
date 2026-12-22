@@ -46,3 +46,15 @@ pub fn commit_files(r: &mut Repo, pid: i64, line: &str, files: &[(&str, &[u8])])
     let m = manifest(r, files);
     r.commit(pid, line, &m, by("t", "m")).unwrap()
 }
+
+/// Makes a stored object look `secs` old, past the grace period that protects recent ones.
+pub fn age_object(store: &std::path::Path, id: &Hash, secs: u64) {
+    let blobs =
+        crate::store::LooseFileStore::new(store.join("objects"), store.join("tmp")).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(blobs.path_for(id))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs))
+        .unwrap();
+}

@@ -335,7 +335,10 @@ fn project_routes() -> Router<AppState> {
         )
         .route("/api/projects/{project}/merge", post(api::merge))
         .route("/api/projects/{project}/undo-merge", post(api::undo_merge))
-        .route("/api/projects/{project}/edit", post(edit::edit))
+        .route(
+            "/api/projects/{project}/edit",
+            post(edit::edit).layer(DefaultBodyLimit::max(edit::MAX_EDIT_BODY)),
+        )
         .route("/api/projects/{project}/convert", post(convert::start))
         .route("/api/conversions/{id}", get(convert::status))
         .route("/api/conversions/{id}/file", get(convert::download))

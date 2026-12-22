@@ -90,7 +90,7 @@ pub async fn delete_project(
     Path(project): Path<String>,
     Query(q): Query<DeleteParams>,
 ) -> ApiResult<Json<Value>> {
-    let protect = state.0.uploads.staged_chunks();
+    let st = state.clone();
     let (plan, freed) = state
         .with_repo(move |r| {
             let pid = r.require_incl_archived(&project, sess.who(), Access::Owner)?;
@@ -99,7 +99,10 @@ pub async fn delete_project(
                     "type the project's name to confirm deleting it".into(),
                 ));
             }
-            r.delete_project_and_reclaim(pid, &protect, RECLAIM_GRACE)
+            let protect = waiting_chunks(&st);
+            let out = r.delete_project_and_reclaim(pid, &protect, RECLAIM_GRACE)?;
+            drop_previews(&st, r, &out.1.unreferenced_files);
+            Ok(out)
         })
         .await?;
     state.forget_chunk_sizes();
@@ -112,6 +115,26 @@ pub async fn delete_project(
         "files_left_for_gc": freed.too_young,
         "reclaim_note": freed.skipped,
     })))
+}
+
+/// What no version reaches yet but someone is about to save. Call it holding the database writer
+/// (inside `with_repo`).
+fn waiting_chunks(state: &AppState) -> std::collections::HashSet<Hash> {
+    let mut held = state.0.uploads.staged_chunks();
+    held.extend(state.conversions().kept_chunks());
+    held
+}
+
+/// Removes the previews of contents no version holds any more. The erase itself is already done, so
+/// a failure is logged rather than reported as the request failing.
+fn drop_previews(state: &AppState, r: &mut Repo, contents: &[Hash]) {
+    let gone = contents.iter().copied().collect();
+    if let Err(e) = crate::preview::prune::remove_contents(&state.0.previews_dir, r, &gone) {
+        log_warn!(
+            "previews",
+            "could not remove the previews of erased files: {e}"
+        );
+    }
 }
 
 #[derive(Deserialize)]
@@ -179,10 +202,10 @@ pub async fn purge_history(
     if body.paths.is_empty() || body.paths.len() > 20_000 {
         return Err(ApiError::bad_request("give between 1 and 20000 paths"));
     }
-    let protect = state.0.uploads.staged_chunks();
-    let previews_dir = state.0.previews_dir.clone();
+    let st = state.clone();
     let out = state
         .with_repo(move |r| {
+            let protect = waiting_chunks(&st);
             let pid = r.require(&project, sess.who(), Access::Owner)?;
             let visible: std::collections::HashSet<String> = r
                 .projects_for(sess.who())?
@@ -215,8 +238,7 @@ pub async fn purge_history(
                 ));
             }
             let (plan, done) = r.purge(pid, &body.paths, &protect, RECLAIM_GRACE)?;
-            let gone: std::collections::HashSet<_> = done.unreferenced_files.iter().copied().collect();
-            let _ = crate::preview::prune::remove_contents(&previews_dir, r, &gone);
+            drop_previews(&st, r, &done.unreferenced_files);
             Ok(json!({
                 "dry_run": false,
                 "plan": describe(&plan),

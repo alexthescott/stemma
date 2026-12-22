@@ -142,11 +142,16 @@ impl Upload {
 }
 
 #[derive(Default)]
-pub struct Uploads(Mutex<HashMap<String, Upload>>);
+pub struct Uploads {
+    open: Mutex<HashMap<String, Upload>>,
+    /// Uploads a commit has claimed and is waiting to save: not open to changes, but their chunks
+    /// are still needed.
+    saving: Mutex<HashMap<String, Arc<Upload>>>,
+}
 
 impl Uploads {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Upload>> {
-        let mut map = self.0.lock_or_recover();
+        let mut map = self.open.lock_or_recover();
         map.retain(|_, u| u.created.elapsed() < UPLOAD_TTL);
         map
     }
@@ -154,13 +159,38 @@ impl Uploads {
 
 impl Uploads {
     /// Every chunk that staged (not yet committed) uploads rely on. A permanent project delete
-    /// must not remove these, even though no snapshot reaches them yet.
+    /// must not remove these, even though no snapshot reaches them yet. Ask while holding the
+    /// database writer: a list taken before waiting for it misses what arrived meanwhile.
     pub(super) fn staged_chunks(&self) -> std::collections::HashSet<Hash> {
-        self.lock()
-            .values()
+        let open = self.lock();
+        let saving = self.saving.lock_or_recover();
+        open.values()
+            .chain(saving.values().map(AsRef::as_ref))
             .flat_map(|u| u.files.values())
             .flat_map(|f| f.chunks.iter().copied())
             .collect()
+    }
+
+    /// Takes the upload out of reach of other requests, so a double-click can't save it twice.
+    fn claim(&self, id: &str, user: i64) -> Option<Arc<Upload>> {
+        let mut open = self.lock();
+        if open.get(id)?.user_id != user {
+            return None;
+        }
+        let up = Arc::new(open.remove(id)?);
+        self.saving
+            .lock_or_recover()
+            .insert(id.to_owned(), up.clone());
+        Some(up)
+    }
+
+    /// Ends a claim. `put_back` is the upload to leave open for another try.
+    fn unclaim(&self, id: &str, put_back: Option<Upload>) {
+        let mut open = self.lock();
+        self.saving.lock_or_recover().remove(id);
+        if let Some(up) = put_back {
+            open.insert(id.to_owned(), up);
+        }
     }
 }
 

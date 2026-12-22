@@ -82,12 +82,40 @@ pub fn gc_plan(repo: &Repo, grace: Duration) -> Result<GcPlan, RepoError> {
 /// Deletes exactly the objects in `plan`, then the clones nothing points into any more (also ones
 /// a project deletion or purge left behind). Returns how many objects were removed.
 pub fn gc_execute(repo: &Repo, plan: &GcPlan) -> Result<usize, RepoError> {
-    let mut removed = 0;
-    for (id, _) in &plan.garbage {
-        if repo.blobs().delete(id)? {
-            removed += 1;
+    let garbage = plan.garbage.iter().map(|(id, _)| *id);
+    Ok(remove_objects(repo, garbage, plan.grace)?.objects)
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Removed {
+    pub objects: usize,
+    pub bytes: u64,
+    /// Left alone: written, or stored again, within the grace period.
+    pub too_young: usize,
+}
+
+/// Deletes `ids`, then the clones nothing points into any more (docs/spec.md §5, "File objects").
+/// Ages are read here, not when the caller planned: a save since then may have taken an object up
+/// again, which refreshes its age.
+pub(super) fn remove_objects(
+    repo: &Repo,
+    ids: impl IntoIterator<Item = Hash>,
+    grace: Duration,
+) -> Result<Removed, RepoError> {
+    let blobs = repo.blobs();
+    let now = SystemTime::now();
+    let mut done = Removed::default();
+    for id in ids {
+        let Ok(stat) = blobs.stat(&id) else {
+            continue; // already gone
+        };
+        if now.duration_since(stat.modified).unwrap_or(Duration::ZERO) < grace {
+            done.too_young += 1;
+        } else if blobs.delete(&id)? {
+            done.objects += 1;
+            done.bytes += stat.size;
         }
     }
-    repo.blobs().release_unused(plan.grace)?;
-    Ok(removed)
+    blobs.release_unused(grace)?;
+    Ok(done)
 }

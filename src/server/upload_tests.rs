@@ -1676,3 +1676,97 @@ async fn a_commit_dropped_mid_way_that_fails_leaves_the_upload_to_retry() {
     let r = r.expect("the upload never came back");
     assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.json());
 }
+
+#[tokio::test]
+async fn an_upload_whose_content_left_the_store_is_refused_and_can_be_sent_again() {
+    let e = env_with(|r| {
+        r.create_project("album").unwrap();
+    });
+    let (tok, csrf) = login(&e.app).await;
+    let r = post(
+        &e.app,
+        "/api/projects/album/uploads",
+        &tok,
+        &csrf,
+        json!({"line": "main"}),
+    )
+    .await;
+    let id = r.json()["id"].as_str().unwrap().to_owned();
+    for (path, data) in [("keep.txt", &b"keep"[..]), ("lost.txt", b"lost")] {
+        let r = put_upload_file(&e.app, &id, path, data, &tok, &csrf).await;
+        assert_eq!(r.status, StatusCode::OK);
+    }
+    let blobs = Repo::open(&e.dd).unwrap();
+    assert!(blobs
+        .blobs()
+        .delete(&crate::model::Hash::of(b"lost"))
+        .unwrap());
+
+    let commit = format!("/api/uploads/{id}/commit");
+    let r = post(&e.app, &commit, &tok, &csrf, json!({"mode": "merge"})).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    let r = put_upload_file(&e.app, &id, "lost.txt", b"lost", &tok, &csrf).await;
+    assert_eq!(r.status, StatusCode::OK, "the upload is still open");
+    let r = post(&e.app, &commit, &tok, &csrf, json!({"mode": "merge"})).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["added"], 2);
+}
+
+/// A purge that waited behind other work must still see an upload that arrived, or began saving,
+/// while it waited.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_purge_keeps_what_an_upload_staged_while_it_waited_for_the_database() {
+    let e = env_with(|r| {
+        commit_samples(r, "album", &[("a.wav", b"take one".to_vec())]);
+        r.create_project("other").unwrap();
+    });
+    let (tok, csrf) = login(&e.app).await;
+    let chunk = crate::model::Hash::of(b"take one");
+    let r = post(
+        &e.app,
+        "/api/projects/other/uploads",
+        &tok,
+        &csrf,
+        json!({"line": "main"}),
+    )
+    .await;
+    let id = r.json()["id"].as_str().unwrap().to_owned();
+
+    let (held, is_held) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let st = e.state.clone();
+    let busy = tokio::spawn(async move {
+        st.with_repo(move |_| {
+            held.send(()).unwrap();
+            released.recv().unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    });
+    tokio::task::spawn_blocking(move || is_held.recv().unwrap())
+        .await
+        .unwrap();
+    let purge = {
+        let (app, tok, csrf) = (e.app.clone(), tok.clone(), csrf.clone());
+        tokio::spawn(async move {
+            post(
+                &app,
+                "/api/projects/album/purge",
+                &tok,
+                &csrf,
+                json!({"paths": ["a.wav"], "confirm": "album"}),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let r = put_upload_file(&e.app, &id, "a.wav", b"take one", &tok, &csrf).await;
+    assert_eq!(r.status, StatusCode::OK);
+    // Storing it again refreshed its age; put it back, so only the upload protects it.
+    crate::repo::testkit::age_object(e.dd.root(), &chunk, 7200);
+    release.send(()).unwrap();
+    busy.await.unwrap();
+    assert_eq!(purge.await.unwrap().status, StatusCode::OK);
+    assert!(Repo::open(&e.dd).unwrap().blobs().has(&chunk).unwrap());
+}

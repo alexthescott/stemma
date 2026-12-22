@@ -409,35 +409,51 @@ impl Repo {
         manifest: &Manifest,
         info: CommitInfo,
     ) -> Result<Hash> {
-        self.commit_inner(project, line, None, manifest, info)
+        let head = self.line_head(project, line)?;
+        self.commit_onto(project, line, head, manifest, info)
     }
 
-    /// A merge: the new snapshot has two parents, the line's head and `theirs`.
+    /// [`Repo::commit`] for a manifest worked out from `head`: refused if the line has moved on
+    /// since (another process, such as `stemma snapshot`, shares the database), because the new
+    /// version would silently leave out that work.
+    pub fn commit_onto(
+        &mut self,
+        project: ProjectId,
+        line: &str,
+        head: Option<Hash>,
+        manifest: &Manifest,
+        info: CommitInfo,
+    ) -> Result<Hash> {
+        self.commit_inner(project, line, head.into_iter().collect(), manifest, info)
+    }
+
+    /// A merge: `[ours, theirs]` become the new snapshot's parents. `ours` is the head it was
+    /// worked out from; see [`Repo::commit_onto`].
     pub fn commit_merge(
         &mut self,
         project: ProjectId,
         line: &str,
-        theirs: Hash,
+        parents: [Hash; 2],
         manifest: &Manifest,
         info: CommitInfo,
     ) -> Result<Hash> {
-        self.commit_inner(project, line, Some(theirs), manifest, info)
+        self.commit_inner(project, line, parents.to_vec(), manifest, info)
     }
 
     fn commit_inner(
         &mut self,
         project: ProjectId,
         line: &str,
-        second_parent: Option<Hash>,
+        parents: Vec<Hash>,
         manifest: &Manifest,
         info: CommitInfo,
     ) -> Result<Hash> {
         self.ensure_local_line(project, line)?;
-        let head = self.line_head(project, line)?;
+        let head = parents.first().copied();
         let manifest_id = self.blobs.put(&manifest.encode())?.id;
         let snapshot = Snapshot {
             manifest_id,
-            parents: head.into_iter().chain(second_parent).collect(),
+            parents,
             author: info.author.to_owned(),
             timestamp: (self.clock)(),
             message: info.message.to_owned(),
@@ -445,7 +461,7 @@ impl Repo {
         let id = self.blobs.put(&snapshot.encode())?.id;
 
         let tx = self.conn.transaction()?;
-        // Re-check inside the transaction so a concurrent writer can't be overwritten.
+        // Checked inside the transaction so a concurrent writer can't be overwritten.
         let current: Option<String> = tx.query_row(
             "SELECT head_snapshot_id FROM lines WHERE project_id = ?1 AND name = ?2",
             params![project, line],

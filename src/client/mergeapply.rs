@@ -31,7 +31,10 @@ pub struct PlanApplied {
 fn keep_in_trash(trash: &Path, rel: &str, from: &Path) -> Result<(), DownError> {
     let to = trash_slot(trash, rel)?;
     if fs::hard_link(from, &to).is_err() {
-        fs::copy(from, &to).map_err(|x| failed("cannot keep a copy in the recovery folder", x))?;
+        // On the disk before the original goes: this may be the only copy.
+        fs::copy(from, &to)
+            .and_then(|_| fs::OpenOptions::new().write(true).open(&to)?.sync_all())
+            .map_err(|x| failed("cannot keep a copy in the recovery folder", x))?;
     }
     if let Some(parent) = to.parent() {
         sync_dir(parent);

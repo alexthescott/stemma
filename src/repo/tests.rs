@@ -4,7 +4,7 @@ use crate::ingest::IgnoreRules;
 use crate::model::ManifestEntry;
 use crate::repo::lines::LINE_RETENTION_SECS;
 use crate::repo::merge::{conflict_copy_name, three_way};
-use crate::repo::testkit::by;
+use crate::repo::testkit::{age_object, by, commit_files};
 use crate::repo::tokens::MAX_TOKENS_PER_USER;
 use crate::repo::verify::Issue;
 use crate::repo::AutoKind;
@@ -1562,6 +1562,11 @@ fn conflict_copy_names() {
         conflict_copy_name("v1.2.final.wav", "alt", &none),
         "v1.2.final (from alt).wav"
     );
+    assert_eq!(
+        conflict_copy_name("a/mix.wav", "sam/night: 2", &none),
+        "a/mix (from sam-night- 2).wav",
+        "a line name with a slash must not make a folder"
+    );
     let taken: HashSet<String> = [
         "mix (from alt).wav".to_owned(),
         "mix (from alt 2).wav".to_owned(),
@@ -2257,8 +2262,9 @@ fn purge_rewrites_every_line_and_merge_parents() {
             ("e.txt", b"echo"),
         ],
     );
+    let main_head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
     let merged = r
-        .commit_merge(p, MAIN_LINE, side, &mm, by("Alex", "merge"))
+        .commit_merge(p, MAIN_LINE, [main_head, side], &mm, by("Alex", "merge"))
         .unwrap();
 
     let plan = r.plan_purge(p, &["dir".into()], &no_protect()).unwrap();
@@ -2937,4 +2943,118 @@ fn verify_reads_the_database_itself_too() {
         .issues
         .iter()
         .any(|i| matches!(i, Issue::Database(_))));
+}
+
+#[test]
+fn gc_keeps_an_object_that_was_stored_again_after_the_plan() {
+    let (d, mut r) = repo();
+    let store = d.path().join("store");
+    let p = r.create_project("album").unwrap();
+    commit_files(&mut r, p, MAIN_LINE, &[("a.txt", b"kept")]);
+    let hour = Duration::from_secs(3600);
+    let orphan = r.blobs().put(b"orphan").unwrap().id;
+    age_object(&store, &orphan, 7200);
+    let plan = gc_plan(&r, hour).unwrap();
+    assert_eq!(plan.garbage.len(), 1);
+
+    // An upload takes the same content up again while the plan is on the screen.
+    r.blobs().put(b"orphan").unwrap();
+    assert_eq!(gc_execute(&r, &plan).unwrap(), 0);
+    assert!(r.blobs().has(&orphan).unwrap());
+
+    age_object(&store, &orphan, 7200);
+    assert_eq!(gc_execute(&r, &plan).unwrap(), 1);
+}
+
+#[test]
+fn a_project_whose_files_were_played_can_be_deleted() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    commit_files(&mut r, p, MAIN_LINE, &[("take.wav", b"sound")]);
+    r.add_listen(p, &Hash::of(b"sound")).unwrap();
+    r.delete_project(p).unwrap();
+    assert_empty!(r.projects().unwrap());
+}
+
+/// A new table that points at projects must be emptied by `delete_project`, or the delete fails
+/// as soon as someone uses the feature.
+#[test]
+fn deleting_a_project_empties_every_table_that_points_at_it() {
+    let (_d, r) = repo();
+    let tables: Vec<String> = r
+        .conn
+        .query_all(
+            "SELECT DISTINCT m.name FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+             WHERE m.type = 'table' AND f.\"table\" = 'projects' AND f.on_delete != 'CASCADE'
+             ORDER BY m.name",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(tables.len() > 5, "{tables:?}");
+    let source = include_str!("delete.rs");
+    for t in tables {
+        assert!(
+            source.contains(&format!("\"{t}\"")) || source.contains(&format!("FROM {t} ")),
+            "delete_project leaves rows in {t}"
+        );
+    }
+}
+
+#[test]
+fn permanent_delete_names_the_contents_nothing_holds_any_more() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    commit_files(&mut r, p, MAIN_LINE, &[("a", b"mine"), ("b", b"both")]);
+    let live = r.create_project("live").unwrap();
+    commit_files(&mut r, live, MAIN_LINE, &[("b", b"both")]);
+    let (_, freed) = r
+        .delete_project_and_reclaim(p, &no_protect(), Duration::ZERO)
+        .unwrap();
+    assert_eq!(freed.unreferenced_files, [Hash::of(b"mine")]);
+}
+
+/// The command line and the server share the database, so a line can move between working a
+/// version out and saving it.
+#[test]
+fn a_line_another_process_moved_is_never_written_over() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let first = commit_files(&mut r, p, MAIN_LINE, &[("a", b"1")]);
+    r.fork_line(p, MAIN_LINE, "side").unwrap();
+    let side = commit_files(&mut r, p, "side", &[("a", b"1"), ("s", b"side")]);
+    let theirs = commit_files(&mut r, p, MAIN_LINE, &[("a", b"1"), ("new", b"theirs")]);
+
+    let stale = manifest(&r, &[("a", b"2")]);
+    let info = || by("t", "stale");
+    assert!(r
+        .commit_onto(p, MAIN_LINE, Some(first), &stale, info())
+        .is_err());
+    assert!(r
+        .commit_merge(p, MAIN_LINE, [first, side], &stale, info())
+        .is_err());
+    assert!(r.move_head(p, MAIN_LINE, Some(first), &side).is_err());
+    assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(theirs));
+    r.commit_onto(p, MAIN_LINE, Some(theirs), &stale, info())
+        .unwrap();
+}
+
+/// Reading before writing in one transaction fails at once ("database is locked") if another
+/// connection wrote in between, unless the transaction asked to write from the start.
+#[test]
+fn a_transaction_waits_for_another_writer_instead_of_failing() {
+    let (d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let dd = DataDir::open(&d.path().join("store")).unwrap();
+    let other = std::thread::spawn(move || {
+        let mut o = Repo::open(&dd).unwrap();
+        for i in 0..40 {
+            o.create_empty_line(p, &format!("theirs{i}")).unwrap();
+        }
+    });
+    for i in 0..40 {
+        r.create_empty_line(p, &format!("mine{i}")).unwrap();
+    }
+    other.join().unwrap();
+    assert_eq!(r.lines(p).unwrap().len(), 81);
 }
