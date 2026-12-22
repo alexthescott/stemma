@@ -134,7 +134,7 @@ pub(super) async fn spool_to_file(
     let pumped = pump_into(body, tx, room).await;
     let written = worker.await.map_err(ApiError::internal)?;
     pumped?;
-    written.map_err(ApiError::internal)?;
+    written.map_err(super::parts::write_error)?;
     cleanup.disarm();
     Ok(())
 }

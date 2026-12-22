@@ -222,7 +222,7 @@ fn write_at(part: &PartFile, start: u64, reader: &mut impl io::Read) -> io::Resu
     result
 }
 
-fn write_error(e: io::Error) -> ApiError {
+pub(super) fn write_error(e: io::Error) -> ApiError {
     match e.kind() {
         io::ErrorKind::InvalidData => ApiError::bad_request(e.to_string()),
         io::ErrorKind::StorageFull => ApiError::new(

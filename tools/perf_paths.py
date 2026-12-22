@@ -199,6 +199,7 @@ def status_looks(command, work, megabytes):
         rng = random.Random(3)
         for _ in range(megabytes):
             f.write(rng.randbytes(1 << 20))
+    time.sleep(2.5)  # a hash of a file written in the last 2 s is not kept (src/client/scan.rs, RACY_WINDOW)
     out["first_look_s"] = look()
     out["repeat_look_s"] = median([look() for _ in range(3)])
     return out

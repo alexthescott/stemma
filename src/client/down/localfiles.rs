@@ -127,7 +127,8 @@ fn listed_as(dir: &Path, want: &str) -> Option<String> {
     let lower = want.to_lowercase();
     let mut found = None;
     for e in fs::read_dir(dir).ok()?.filter_map(Result::ok) {
-        let name = e.file_name().to_string_lossy().into_owned();
+        // As every path here is spelled; the drive may keep an accent as a letter of its own.
+        let name = crate::ingest::nfc(&e.file_name().to_string_lossy());
         if name == want {
             return Some(name);
         }
@@ -258,6 +259,17 @@ mod tests {
         let second = trash_slot(d.path(), "a/b.wav").unwrap();
         assert_eq!(second, d.path().join("a/b.wav.1"));
         assert!(trash_slot(d.path(), "../x").is_err());
+    }
+
+    /// "é" as one letter in the listing's version, as "e" and an accent on the drive.
+    #[test]
+    fn a_name_is_found_however_the_drive_spells_its_accents() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("Cafe\u{301}.wav"), b"k").unwrap();
+        assert_eq!(
+            listed_as(d.path(), "caf\u{e9}.wav").as_deref(),
+            Some("Caf\u{e9}.wav")
+        );
     }
 
     #[test]

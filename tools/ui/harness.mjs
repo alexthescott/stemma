@@ -97,7 +97,16 @@ export async function waitHttp(url) {
 // ---- minimal DevTools client ----
 export class Page {
   constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map(); ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && this.pending.has(d.id)) { const { res, rej } = this.pending.get(d.id); this.pending.delete(d.id); d.error ? rej(new Error(d.error.message)) : res(d.result); } }; }
-  send(method, params = {}) { const id = ++this.id; this.ws.send(JSON.stringify({ id, method, params })); return new Promise((res, rej) => this.pending.set(id, { res, rej })); }
+  /** A browser that never answers fails the run by name instead of leaving it waiting for good. */
+  send(method, params = {}, ms = 120000) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((res, rej) => {
+      const late = setTimeout(() => { this.pending.delete(id); rej(new Error(`the browser did not answer ${method} ${JSON.stringify(params).slice(0, 200)} in ${ms / 1000} s`)); }, ms);
+      const end = (fn) => (v) => { clearTimeout(late); fn(v); };
+      this.pending.set(id, { res: end(res), rej: end(rej) });
+    });
+  }
   /** `gesture` runs it as if a person had just tapped, which a browser wants before it plays sound. */
   async eval(expr, { gesture = false } = {}) {
     const r = await this.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, userGesture: gesture });

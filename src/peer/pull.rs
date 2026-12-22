@@ -690,14 +690,17 @@ fn history_here(
     })
 }
 
-/// Refuses, before anything is recorded, a line head the peer neither sent nor that is already
-/// in this project.
+/// Refuses, before anything is recorded, a line name that can't be kept, and a line head the peer
+/// neither sent nor that is already in this project.
 fn check_heads(
     refs: &[(String, Option<Hash>)],
     sent: &[Hash],
     here: &HashSet<Hash>,
 ) -> Result<(), Failure> {
     for (line, head) in refs {
+        if !super::usable_line_name(line) {
+            return Err("the peer sent a line with an unusable name; nothing was recorded".into());
+        }
         if let Some(h) = head {
             if !here.contains(h) && !sent.contains(h) {
                 return Err(format!(
@@ -722,9 +725,6 @@ fn record_mirror_lines(
     let mut lines = Vec::new();
     for (line, head) in refs {
         let Some(head) = head else { continue };
-        if !super::usable_line_name(&line) {
-            return Err("the peer sent a line with an unusable name; nothing was recorded".into());
-        }
         if !known.contains(&head) {
             return Err(
                 format!("the peer's line {line:?} points at a version it did not send").into(),
@@ -1354,6 +1354,18 @@ mod tests {
 
     fn bob_has_nothing_of(local: &Repo, uid: &str) -> bool {
         local.project_by_uid(uid).unwrap().is_none()
+    }
+
+    #[test]
+    fn a_line_name_that_cannot_be_kept_is_refused_before_anything_is() {
+        let head = Hash::of(b"v1");
+        let refs = [
+            ("main".into(), Some(head)),
+            ("a\u{1b}[2J".into(), Some(head)),
+        ];
+        let e = check_heads(&refs, &[head], &HashSet::new()).unwrap_err();
+        assert!(e.to_string().contains("unusable name"), "{e}");
+        assert!(check_heads(&refs[..1], &[head], &HashSet::new()).is_ok());
     }
 
     #[test]
