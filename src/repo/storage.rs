@@ -20,7 +20,7 @@ pub struct ProjectInputs {
     pub manifests: Vec<Hash>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ProjectStorage {
     pub id: ProjectId,
     pub name: String,

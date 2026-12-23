@@ -516,7 +516,7 @@ mod tests {
         (dir, dd, repo)
     }
 
-    fn commit(repo: &mut Repo, pid: i64, files: &[(&str, &[u8])], msg: &str) {
+    fn commit(repo: &mut Repo, pid: crate::repo::ProjectId, files: &[(&str, &[u8])], msg: &str) {
         let m = manifest(repo, files);
         repo.commit(pid, MAIN_LINE, &m, by("t", msg)).unwrap();
     }

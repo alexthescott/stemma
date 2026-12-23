@@ -154,7 +154,7 @@ mod tests {
         repo: Arc<Mutex<Repo>>,
         blobs: Arc<dyn BlobStore>,
         svc: PreviewService,
-        pid: i64,
+        pid: crate::repo::ProjectId,
     }
 
     fn env() -> Env {

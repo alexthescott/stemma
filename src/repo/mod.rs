@@ -12,7 +12,7 @@ mod gc;
 mod history;
 mod ids;
 pub use history::Diffs;
-pub use ids::UserId;
+pub use ids::{ProjectId, UserId};
 pub mod hosting;
 mod lines;
 pub mod linked;
@@ -83,7 +83,6 @@ pub struct CommitInfo<'a> {
     pub message: &'a str,
 }
 
-pub type ProjectId = i64;
 pub const MAIN_LINE: &str = "main";
 const MIN_PREFIX: usize = 6;
 
@@ -383,7 +382,7 @@ impl Repo {
             "INSERT INTO projects (name, created_at, uid, created_by) VALUES (?1, ?2, ?3, ?4)",
             params![name, now, uid, owner],
         )?;
-        let id = tx.last_insert_rowid();
+        let id = ProjectId::last_inserted(&tx);
         insert_line(&tx, id, MAIN_LINE, None, now)?;
         if let Some(owner) = owner {
             tx.execute(
@@ -413,7 +412,7 @@ impl Repo {
             "INSERT INTO projects (name, created_at, uid) VALUES (?1, ?2, ?3)",
             params![new_name, now, crate::identity::random_hex(16)],
         )?;
-        let id = tx.last_insert_rowid();
+        let id = ProjectId::last_inserted(&tx);
         tx.execute(
             "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
              VALUES (?1, ?2, ?3, ?4, ?3)",

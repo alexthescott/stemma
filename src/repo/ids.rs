@@ -57,6 +57,11 @@ row_id! {
     UserId
 }
 
+row_id! {
+    /// A project on this node. Other nodes know it by its uid.
+    ProjectId
+}
+
 impl UserId {
     /// How other nodes know this account, when this node is its home.
     pub fn at_home(self) -> HomeUser {
@@ -109,6 +114,10 @@ mod tests {
     assert_not_impl!(UserId: From<HomeUser>);
     assert_not_impl!(UserId: PartialEq<i64>);
     assert_not_impl!(HomeUser: From<UserId>);
+    assert_not_impl!(ProjectId: From<i64>);
+    assert_not_impl!(ProjectId: From<UserId>);
+    assert_not_impl!(UserId: From<ProjectId>);
+    assert_not_impl!(ProjectId: PartialEq<UserId>);
 
     #[test]
     fn an_id_is_the_same_plain_number_in_json_text_and_sql() {
@@ -122,6 +131,12 @@ mod tests {
             .query_row("SELECT ?1", [id.at_home()], |r| r.get(0))
             .unwrap();
         assert_eq!(home, HomeUser::new(7));
+        let project = ProjectId::for_test(7);
+        assert_eq!(serde_json::to_string(&project).unwrap(), "7");
+        let back: ProjectId = conn
+            .query_row("SELECT ?1", [project], |r| r.get(0))
+            .unwrap();
+        assert_eq!(back, project);
     }
 
     #[test]

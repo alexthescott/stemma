@@ -753,7 +753,12 @@ fn mirror_env() -> Env {
     env_with(|r| {
         r.create_project("album").unwrap();
         let pid = r.project_id("album").unwrap();
-        fn head(r: &mut Repo, pid: i64, bytes: &[u8], msg: &str) -> crate::model::Hash {
+        fn head(
+            r: &mut Repo,
+            pid: crate::repo::ProjectId,
+            bytes: &[u8],
+            msg: &str,
+        ) -> crate::model::Hash {
             let rec = ingest_reader(r.blobs(), bytes).unwrap();
             let m = Manifest::new(vec![ManifestEntry {
                 path: "a.txt".into(),

@@ -239,7 +239,7 @@ mod tests {
     use crate::repo::testkit::{manifest, repo};
     use crate::repo::MAIN_LINE;
 
-    fn commit(r: &mut Repo, pid: i64, text: &[u8]) -> Hash {
+    fn commit(r: &mut Repo, pid: crate::repo::ProjectId, text: &[u8]) -> Hash {
         let m = manifest(r, &[("a.txt", text)]);
         r.commit(pid, MAIN_LINE, &m, by("alex", "m")).unwrap()
     }

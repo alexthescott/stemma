@@ -31,7 +31,7 @@ fn session(dir: &Path) {
     fs::write(dir.join("song.als"), b"<Ableton/>").unwrap();
 }
 
-fn snapshot(r: &mut Repo, pid: i64, dir: &Path) -> (Hash, usize) {
+fn snapshot(r: &mut Repo, pid: crate::repo::ProjectId, dir: &Path) -> (Hash, usize) {
     let out = ingest_dir_reusing(
         r.blobs(),
         dir,

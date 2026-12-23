@@ -42,7 +42,12 @@ pub fn by<'a>(author: &'a str, message: &'a str) -> CommitInfo<'a> {
 }
 
 /// Commits `files` as the next version of `line`.
-pub fn commit_files(r: &mut Repo, pid: i64, line: &str, files: &[(&str, &[u8])]) -> Hash {
+pub fn commit_files(
+    r: &mut Repo,
+    pid: crate::repo::ProjectId,
+    line: &str,
+    files: &[(&str, &[u8])],
+) -> Hash {
     let m = manifest(r, files);
     r.commit(pid, line, &m, by("t", "m")).unwrap()
 }
