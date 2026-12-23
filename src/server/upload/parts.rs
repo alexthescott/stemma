@@ -5,6 +5,7 @@ use super::transfer::{pump, ChannelReader};
 use super::{
     classify, refuse_bad_name, skip_ignored, with_upload, PartFile, PartGuard, Staged, Verdict,
 };
+use crate::repo::UserId;
 use crate::server::error::blocking;
 use crate::server::error::ok_reply;
 use crate::store::ingest_reader_unsynced;
@@ -102,7 +103,7 @@ pub async fn part_create(
     }
 }
 
-fn find_part(state: &AppState, id: &str, user: i64, part: &str) -> ApiResult<Arc<PartFile>> {
+fn find_part(state: &AppState, id: &str, user: UserId, part: &str) -> ApiResult<Arc<PartFile>> {
     with_upload(state, id, user, |u| {
         u.parts
             .get(part)
@@ -268,7 +269,7 @@ pub async fn part_finish(
 async fn finish_owned(
     state: AppState,
     id: String,
-    user: i64,
+    user: UserId,
     part: String,
     guard: PartGuard,
 ) -> ApiResult<Value> {
@@ -296,7 +297,12 @@ async fn finish_owned(
     finished
 }
 
-async fn stage_part(state: &AppState, id: &str, user: i64, p: &Arc<PartFile>) -> ApiResult<Value> {
+async fn stage_part(
+    state: &AppState,
+    id: &str,
+    user: UserId,
+    p: &Arc<PartFile>,
+) -> ApiResult<Value> {
     let st = state.clone();
     let file = p.file.clone();
     let rec = blocking(move || {

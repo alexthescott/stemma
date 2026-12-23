@@ -41,12 +41,34 @@ pub struct Request {
     pub sig_pq: Option<String>,
 }
 
+/// An account's id on its home node: what nodes tell each other. Never an id of an account here
+/// (`repo::UserId`), even when the numbers are equal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct HomeUser(i64);
+
+impl HomeUser {
+    pub fn new(id: i64) -> Self {
+        Self(id)
+    }
+
+    pub fn get(self) -> i64 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for HomeUser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assertion {
     pub visitor: String,
     pub home: String,
     /// With `home`, the account's identity; never the name.
-    pub user: i64,
+    pub user: HomeUser,
     /// Only a suggestion for the name at the visitor node.
     pub name: String,
     pub nonce: String,
@@ -216,7 +238,12 @@ pub fn check_request(r: &Request, me: &str, now: u64) -> Result<(), SigninError>
     Ok(())
 }
 
-pub fn vouch(key: &NodeKey, r: &Request, user: i64, name: &str) -> Result<Assertion, SigninError> {
+pub fn vouch(
+    key: &NodeKey,
+    r: &Request,
+    user: HomeUser,
+    name: &str,
+) -> Result<Assertion, SigninError> {
     one_line(&[name])?;
     let mut a = Assertion {
         visitor: r.visitor.clone(),
@@ -304,7 +331,7 @@ mod tests {
             Err(SigninError::BadSignature)
         );
 
-        let ok = vouch(&a, &r, 7, "alex").unwrap();
+        let ok = vouch(&a, &r, HomeUser::new(7), "alex").unwrap();
         check_assertion(&ok, &b.public_hex(), NOW).unwrap();
         assert_eq!(
             check_assertion(&ok, &c.public_hex(), NOW),
@@ -315,7 +342,7 @@ mod tests {
             Err(SigninError::Expired)
         );
         for change in [
-            |a: &mut Assertion| a.user = 8,
+            |a: &mut Assertion| a.user = HomeUser::new(8),
             |a: &mut Assertion| a.name = "root".into(),
             |a: &mut Assertion| a.nonce = "n2".into(),
             |a: &mut Assertion| a.expires += 60,
@@ -327,7 +354,7 @@ mod tests {
                 Err(SigninError::BadSignature)
             );
         }
-        let mut forged = vouch(&c, &r, 7, "alex").unwrap();
+        let mut forged = vouch(&c, &r, HomeUser::new(7), "alex").unwrap();
         forged.home = a.public_hex();
         assert_eq!(
             check_assertion(&forged, &b.public_hex(), NOW),
@@ -340,7 +367,7 @@ mod tests {
         let (a, b) = (NodeKey::generate(), NodeKey::generate());
         let r = request(&b, &a.public_hex(), "https://b.example", "n1", NOW);
         assert_eq!(
-            vouch(&a, &r, 7, "alex\nroot").unwrap_err(),
+            vouch(&a, &r, HomeUser::new(7), "alex\nroot").unwrap_err(),
             SigninError::Malformed
         );
         assert_eq!(decode::<Request>("zz").unwrap_err(), SigninError::Malformed);
@@ -384,7 +411,7 @@ mod tests {
         };
         assert!(check_request_pq(&moved, Some(&b.pq_public())).is_err());
 
-        let ok = vouch(&a, &r, 7, "alex").unwrap();
+        let ok = vouch(&a, &r, HomeUser::new(7), "alex").unwrap();
         assert!(encode(&ok).len() <= MAX_TEXT);
         check_assertion_pq(&ok, Some(&a.pq_public())).unwrap();
         let renamed = Assertion {
@@ -416,7 +443,7 @@ mod tests {
         let a = Assertion {
             visitor: "bb".into(),
             home: "aa".into(),
-            user: 7,
+            user: HomeUser::new(7),
             name: "alex".into(),
             nonce: "n1".into(),
             expires: 1_700_000_600,
@@ -465,7 +492,7 @@ mod tests {
             check_request(&sign_in, &a.public_hex(), NOW),
             Err(SigninError::BadSignature)
         );
-        let ans = vouch(&a, &pair, 7, "alex").unwrap();
+        let ans = vouch(&a, &pair, HomeUser::new(7), "alex").unwrap();
         check_assertion(&ans, &b.public_hex(), NOW).unwrap();
         expect_purpose(&ans, Some(SAME_ACCOUNT)).unwrap();
         assert_eq!(expect_purpose(&ans, None), Err(SigninError::WrongPurpose));
@@ -475,7 +502,7 @@ mod tests {
             check_assertion(&stripped, &b.public_hex(), NOW),
             Err(SigninError::BadSignature)
         );
-        let plain_ans = vouch(&a, &sign_in_request(&a, &b), 7, "alex").unwrap();
+        let plain_ans = vouch(&a, &sign_in_request(&a, &b), HomeUser::new(7), "alex").unwrap();
         assert_eq!(
             expect_purpose(&plain_ans, Some(SAME_ACCOUNT)),
             Err(SigninError::WrongPurpose)

@@ -8,6 +8,7 @@ use crate::repo::testkit::{age_object, by, commit_files};
 use crate::repo::tokens::MAX_TOKENS_PER_USER;
 use crate::repo::verify::Issue;
 use crate::repo::AutoKind;
+use crate::repo::UserId;
 use crate::store::ingest_reader;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -881,19 +882,19 @@ fn renaming_a_user_keeps_role_and_sessions() {
     r.rename_user("alex", "alex").unwrap();
 }
 
-fn member(r: &mut Repo, name: &str) -> i64 {
+fn member(r: &mut Repo, name: &str) -> UserId {
     r.create_user_with_role(name, "$argon2id$x", Role::Member)
         .unwrap()
 }
 
-fn as_member(user_id: i64) -> Who {
+fn as_member(user_id: UserId) -> Who {
     Who {
         user_id,
         role: Role::Member,
     }
 }
 
-fn as_admin(user_id: i64) -> Who {
+fn as_admin(user_id: UserId) -> Who {
     Who {
         user_id,
         role: Role::Admin,
@@ -905,10 +906,10 @@ struct Album {
     _dir: tempfile::TempDir,
     r: Repo,
     p: ProjectId,
-    admin: i64,
-    olga: i64,
-    vera: i64,
-    sam: i64,
+    admin: UserId,
+    olga: UserId,
+    vera: UserId,
+    sam: UserId,
 }
 
 fn album_shown_to_vera() -> Album {
@@ -1065,7 +1066,7 @@ fn migration_hands_ownerless_projects_to_admins() {
     )
     .unwrap();
     conn.execute_batch(crate::db::MIGRATIONS[18]).unwrap();
-    let owners = |p: i64| -> Vec<i64> {
+    let owners = |p: i64| -> Vec<UserId> {
         let mut s = conn
             .prepare("SELECT user_id FROM project_members WHERE project_id = ?1 AND role='owner' ORDER BY 1")
             .unwrap();
@@ -1074,8 +1075,12 @@ fn migration_hands_ownerless_projects_to_admins() {
             .map(|x| x.unwrap())
             .collect()
     };
-    assert_eq!(owners(1), [1], "orphan goes to the admin");
-    assert_eq!(owners(2), [2], "an owned project is left alone");
+    assert_eq!(owners(1), [UserId::for_test(1)], "orphan goes to the admin");
+    assert_eq!(
+        owners(2),
+        [UserId::for_test(2)],
+        "an owned project is left alone"
+    );
 }
 
 #[test]
@@ -2133,7 +2138,9 @@ fn a_purge_cut_short_has_already_erased_the_notes_and_left_its_record() {
 #[test]
 fn a_project_whose_owner_cannot_be_recorded_is_not_made_at_all() {
     let (_d, mut r) = repo();
-    assert!(r.create_project_owned("orphan", 999).is_err());
+    assert!(r
+        .create_project_owned("orphan", UserId::for_test(999))
+        .is_err());
     assert_empty!(r.projects().unwrap());
 }
 

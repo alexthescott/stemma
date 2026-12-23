@@ -6,6 +6,7 @@ use super::locality::Browser;
 use super::session::{self, ClientIp, Session};
 use super::{issue_session, AppState};
 use crate::model::to_hex as hex;
+use crate::repo::UserId;
 use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -72,7 +73,7 @@ fn relying_party(rp_id: &str, origins: &[String]) -> Result<Webauthn, String> {
 
 enum Ceremony {
     Register {
-        user_id: i64,
+        user_id: UserId,
         state: PasskeyRegistration,
     },
     Login {
@@ -80,7 +81,7 @@ enum Ceremony {
     },
     /// An admin at this computer proving it is them before changing its settings.
     Confirm {
-        user_id: i64,
+        user_id: UserId,
         state: PasskeyAuthentication,
     },
 }

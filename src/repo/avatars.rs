@@ -1,10 +1,10 @@
-use super::{Repo, Result};
+use super::{Repo, Result, UserId};
 use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
 
 impl Repo {
     /// `png` is already-processed PNG bytes.
-    pub fn set_avatar(&mut self, user: i64, png: &[u8]) -> Result<u64> {
+    pub fn set_avatar(&mut self, user: UserId, png: &[u8]) -> Result<u64> {
         let now = self.now();
         self.conn.execute(
             "INSERT INTO user_avatars (user_id, png, updated_at) VALUES (?1, ?2, ?3)
@@ -15,7 +15,7 @@ impl Repo {
     }
 
     /// Returns whether there was one.
-    pub fn clear_avatar(&mut self, user: i64) -> Result<bool> {
+    pub fn clear_avatar(&mut self, user: UserId) -> Result<bool> {
         let n = self
             .conn
             .execute("DELETE FROM user_avatars WHERE user_id = ?1", [user])?;
@@ -23,7 +23,7 @@ impl Repo {
     }
 
     /// `(png bytes, updated_at)`.
-    pub fn avatar(&self, user: i64) -> Result<Option<(Vec<u8>, u64)>> {
+    pub fn avatar(&self, user: UserId) -> Result<Option<(Vec<u8>, u64)>> {
         Ok(self
             .conn
             .query_row(

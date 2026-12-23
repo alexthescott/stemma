@@ -1,10 +1,19 @@
 use super::testkit::repo;
 use super::*;
 use crate::db::MIGRATIONS;
+use crate::identity::signin::HomeUser;
+use crate::repo::UserId;
 use tempfile::TempDir;
 
 const KEY_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const KEY_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn member(user_id: UserId) -> Who {
+    Who {
+        user_id,
+        role: Role::Member,
+    }
+}
 
 #[test]
 fn v26_applies_to_a_v25_database_and_keeps_what_was_there() {
@@ -87,14 +96,25 @@ fn a_person_is_their_home_node_and_account_id_never_a_name() {
         .create_user_with_role("alex", "$argon2id$x", Role::Admin)
         .unwrap();
     let own = r.identity_of(local).unwrap();
-    assert_eq!(own.1, local);
+    assert_eq!(own.1, local.at_home());
     assert_eq!(r.user_for_identity(&own.0, own.1).unwrap(), Some(local));
-    let (vouched, _) = r.linked_user(KEY_A, 7, "alex", "macmini").unwrap();
-    assert_eq!(r.identity_of(vouched).unwrap(), (KEY_A.to_owned(), 7));
-    assert_eq!(r.user_for_identity(KEY_A, 7).unwrap(), Some(vouched));
-    assert_eq!(r.user_for_identity(KEY_A, 8).unwrap(), None);
-    assert_eq!(r.user_for_identity(KEY_B, 7).unwrap(), None);
-    assert_eq!(r.user_for_identity(&own.0, vouched).unwrap(), None);
+    let (vouched, _) = r
+        .linked_user(KEY_A, HomeUser::new(7), "alex", "macmini")
+        .unwrap();
+    assert_eq!(
+        r.identity_of(vouched).unwrap(),
+        (KEY_A.to_owned(), HomeUser::new(7))
+    );
+    assert_eq!(
+        r.user_for_identity(KEY_A, HomeUser::new(7)).unwrap(),
+        Some(vouched)
+    );
+    assert_eq!(r.user_for_identity(KEY_A, HomeUser::new(8)).unwrap(), None);
+    assert_eq!(r.user_for_identity(KEY_B, HomeUser::new(7)).unwrap(), None);
+    assert_eq!(
+        r.user_for_identity(&own.0, vouched.at_home()).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -103,8 +123,12 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
     let admin = r
         .create_user_with_role("alex", "$argon2id$x", Role::Admin)
         .unwrap();
-    let (guest, _) = r.linked_user(KEY_A, 7, "guest", "macmini").unwrap();
-    let (other, _) = r.linked_user(KEY_A, 8, "other", "macmini").unwrap();
+    let (guest, _) = r
+        .linked_user(KEY_A, HomeUser::new(7), "guest", "macmini")
+        .unwrap();
+    let (other, _) = r
+        .linked_user(KEY_A, HomeUser::new(8), "other", "macmini")
+        .unwrap();
     let pid = r.create_project("album").unwrap();
     r.set_creator(pid, admin).unwrap();
     r.set_member_by_id(pid, admin, Access::Owner).unwrap();
@@ -112,29 +136,9 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
     // A grant made here wins over what a peer says.
     r.set_member_by_id(pid, other, Access::Viewer).unwrap();
     assert!(!r.set_member_via(pid, other, Access::Editor, KEY_A).unwrap());
-    assert_eq!(
-        r.access(
-            pid,
-            Who {
-                user_id: other,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::Viewer
-    );
+    assert_eq!(r.access(pid, member(other)).unwrap(), Access::Viewer);
     assert!(!r.remove_member_via(pid, other, KEY_A).unwrap());
-    assert_eq!(
-        r.access(
-            pid,
-            Who {
-                user_id: other,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::Viewer
-    );
+    assert_eq!(r.access(pid, member(other)).unwrap(), Access::Viewer);
 
     assert!(r.set_member_via(pid, guest, Access::Editor, KEY_A).unwrap());
     assert_eq!(
@@ -142,29 +146,9 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
         [(guest, Access::Editor)]
     );
     assert!(r.set_member_via(pid, guest, Access::Viewer, KEY_A).unwrap());
-    assert_eq!(
-        r.access(
-            pid,
-            Who {
-                user_id: guest,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::Viewer
-    );
+    assert_eq!(r.access(pid, member(guest)).unwrap(), Access::Viewer);
     assert!(r.remove_member_via(pid, guest, KEY_A).unwrap());
-    assert_eq!(
-        r.access(
-            pid,
-            Who {
-                user_id: guest,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::None
-    );
+    assert_eq!(r.access(pid, member(guest)).unwrap(), Access::None);
 
     // The creator is never lowered or removed, even if the grant is marked as carried.
     r.conn
@@ -216,32 +200,37 @@ fn access_waiting_for_a_person_arrives_the_first_time_they_sign_in() {
         name,
         access,
     };
-    r.add_claim(pid, &claim(7, "guest", Access::Editor), KEY_B)
-        .unwrap();
-    r.add_claim(pid, &claim(7, "guest", Access::Viewer), KEY_B)
-        .unwrap(); // replaces
-    r.add_claim(pid, &claim(9, "someone else", Access::Owner), KEY_B)
-        .unwrap();
+    r.add_claim(
+        pid,
+        &claim(HomeUser::new(7), "guest", Access::Editor),
+        KEY_B,
+    )
+    .unwrap();
+    r.add_claim(
+        pid,
+        &claim(HomeUser::new(7), "guest", Access::Viewer),
+        KEY_B,
+    )
+    .unwrap(); // replaces
+    r.add_claim(
+        pid,
+        &claim(HomeUser::new(9), "someone else", Access::Owner),
+        KEY_B,
+    )
+    .unwrap();
     assert_eq!(r.claims_via(pid, KEY_B).unwrap().len(), 2);
-    let (id, _) = r.linked_user(KEY_A, 7, "guest", "macmini").unwrap();
-    assert_eq!(
-        r.access(
-            pid,
-            Who {
-                user_id: id,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::Viewer
-    );
+    let (id, _) = r
+        .linked_user(KEY_A, HomeUser::new(7), "guest", "macmini")
+        .unwrap();
+    assert_eq!(r.access(pid, member(id)).unwrap(), Access::Viewer);
     assert_eq!(r.members_via(pid, KEY_B).unwrap(), [(id, Access::Viewer)]);
     assert_eq!(
         r.claims_via(pid, KEY_B).unwrap(),
-        [(KEY_A.to_owned(), 9)],
+        [(KEY_A.to_owned(), HomeUser::new(9))],
         "only theirs was used"
     );
-    r.linked_user(KEY_A, 7, "guest", "macmini").unwrap();
+    r.linked_user(KEY_A, HomeUser::new(7), "guest", "macmini")
+        .unwrap();
     assert_eq!(r.members_via(pid, KEY_B).unwrap().len(), 1);
 }
 

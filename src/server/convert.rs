@@ -9,7 +9,7 @@ use super::AppState;
 use crate::locks::LockOrRecover;
 use crate::preview::audio::is_audio_ext;
 use crate::preview::convert::{self, Target};
-use crate::repo::{Access, Who};
+use crate::repo::{Access, UserId, Who};
 use crate::store::{ingest_reader, write_file, FileRecord};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -38,7 +38,7 @@ enum Phase {
 }
 
 struct Conversion {
-    uid: i64,
+    uid: UserId,
     project: String,
     /// What the file is called when downloaded: the source's name with the new extension.
     name: String,
@@ -75,7 +75,7 @@ impl Default for Conversions {
 }
 
 impl Conversions {
-    fn get(&self, id: &str, uid: i64) -> Option<Arc<Conversion>> {
+    fn get(&self, id: &str, uid: UserId) -> Option<Arc<Conversion>> {
         self.all
             .lock_or_recover()
             .get(id)
@@ -84,7 +84,7 @@ impl Conversions {
     }
 
     /// The finished file, for a save by the same person into the same project.
-    pub fn finished(&self, id: &str, uid: i64, project: &str) -> Option<FileRecord> {
+    pub fn finished(&self, id: &str, uid: UserId, project: &str) -> Option<FileRecord> {
         let conv = self.get(id, uid).filter(|c| c.project == project)?;
         let phase = conv.phase.lock_or_recover();
         match &*phase {

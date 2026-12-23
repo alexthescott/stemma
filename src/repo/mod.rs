@@ -10,7 +10,9 @@ pub(crate) mod edit;
 mod filemeta;
 mod gc;
 mod history;
+mod ids;
 pub use history::Diffs;
+pub use ids::UserId;
 pub mod hosting;
 mod lines;
 pub mod linked;
@@ -354,7 +356,7 @@ impl Repo {
         self.create_project_as(name, None, &crate::identity::random_hex(16))
     }
 
-    pub fn create_project_owned(&mut self, name: &str, owner: i64) -> Result<ProjectId> {
+    pub fn create_project_owned(&mut self, name: &str, owner: UserId) -> Result<ProjectId> {
         self.create_project_as(name, Some(owner), &crate::identity::random_hex(16))
     }
 
@@ -362,7 +364,7 @@ impl Repo {
     fn create_project_as(
         &mut self,
         name: &str,
-        owner: Option<i64>,
+        owner: Option<UserId>,
         uid: &str,
     ) -> Result<ProjectId> {
         validate_name("project", name)?;
@@ -744,7 +746,7 @@ impl Repo {
         (self.clock)()
     }
 
-    pub fn user_for_login(&self, name: &str) -> Result<Option<(i64, String)>> {
+    pub fn user_for_login(&self, name: &str) -> Result<Option<(UserId, String)>> {
         Ok(self
             .conn
             .query_row(
@@ -757,7 +759,7 @@ impl Repo {
 
     pub fn create_session(
         &mut self,
-        user_id: i64,
+        user_id: UserId,
         token_hash: &str,
         expires_at: u64,
     ) -> Result<()> {
@@ -768,7 +770,7 @@ impl Repo {
         Ok(())
     }
 
-    pub fn session_user(&self, token_hash: &str) -> Result<Option<(i64, String, Role)>> {
+    pub fn session_user(&self, token_hash: &str) -> Result<Option<(UserId, String, Role)>> {
         let now = to_sql_int(self.now());
         Ok(self
             .conn

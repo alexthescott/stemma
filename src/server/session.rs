@@ -3,7 +3,7 @@
 
 use super::error::ApiError;
 use super::AppState;
-use crate::repo::Role;
+use crate::repo::{Role, UserId};
 use axum::extract::{Extension, Request, State};
 use axum::http::{header, HeaderMap, Method};
 use axum::middleware::Next;
@@ -50,7 +50,7 @@ fn required_delay(failures: usize) -> Duration {
 
 #[derive(Clone, Debug)]
 pub struct Session {
-    pub user_id: i64,
+    pub user_id: UserId,
     pub name: String,
     pub role: Role,
     /// Empty for token callers: CSRF only exists because browsers attach cookies by themselves.

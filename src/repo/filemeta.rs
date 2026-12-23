@@ -2,7 +2,7 @@
 //! object id ever changes because of it. How it merges between nodes: docs/sync.md, "Labels and
 //! notes".
 
-use super::{hash_col, ProjectId, Repo, RepoError};
+use super::{hash_col, ProjectId, Repo, RepoError, UserId};
 use crate::db::{to_sql_int, QueryAll};
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -182,7 +182,7 @@ fn label_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Label> {
 const NOTE_COLS: &str =
     "id, content_hash, author, node, created_at, text, deleted_at, user_id, at_ms, parent_id";
 
-fn note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Note, Option<i64>)> {
+fn note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Note, Option<UserId>)> {
     Ok((
         Note {
             id: r.get(0)?,
@@ -238,7 +238,7 @@ impl Repo {
         &mut self,
         project: ProjectId,
         hash: &Hash,
-        user_id: i64,
+        user_id: UserId,
         author: &str,
         text: &str,
     ) -> Result<Note> {
@@ -253,7 +253,7 @@ impl Repo {
         &mut self,
         project: ProjectId,
         hash: &Hash,
-        user_id: i64,
+        user_id: UserId,
         author: &str,
         text: &str,
         at_ms: Option<i64>,
@@ -308,7 +308,7 @@ impl Repo {
 
     /// The local author of a live note (`Some(None)` if it came from another node or its author was
     /// removed), or `None` if there is no such live note.
-    pub fn note_author(&self, project: ProjectId, id: &str) -> Result<Option<Option<i64>>> {
+    pub fn note_author(&self, project: ProjectId, id: &str) -> Result<Option<Option<UserId>>> {
         Ok(self
             .conn
             .query_row(
@@ -346,7 +346,7 @@ impl Repo {
     pub fn set_favorite(
         &mut self,
         project: ProjectId,
-        user_id: i64,
+        user_id: UserId,
         hash: &Hash,
         on: bool,
     ) -> Result<()> {
@@ -379,7 +379,7 @@ impl Repo {
         Ok(())
     }
 
-    pub fn file_meta_view(&self, project: ProjectId, user_id: i64) -> Result<MetaView> {
+    pub fn file_meta_view(&self, project: ProjectId, user_id: UserId) -> Result<MetaView> {
         let labels = self.conn.query_all(
             "SELECT content_hash, color, updated_at, updated_node, updated_by FROM file_labels
              WHERE project_id = ?1 AND color IS NOT NULL ORDER BY content_hash",

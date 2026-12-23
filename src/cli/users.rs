@@ -1,6 +1,6 @@
 use super::args::UserCommand;
 use super::CliResult;
-use crate::repo::{DataDir, Repo};
+use crate::repo::{DataDir, Repo, UserId};
 use crate::server::auth::hash_password;
 use std::error::Error;
 use std::path::Path;
@@ -49,7 +49,7 @@ fn print_invite(dd: &DataDir, name: &str, token: &str, base_url: Option<&str>) {
 }
 
 /// An unreachable node is named; its session still ends within a day.
-fn sign_out_elsewhere(dd: &DataDir, repo: &Repo, id: Option<i64>) {
+fn sign_out_elsewhere(dd: &DataDir, repo: &Repo, id: Option<UserId>) {
     let (Some(id), Ok(peers)) = (id, repo.list_peers()) else {
         return;
     };
@@ -59,7 +59,7 @@ fn sign_out_elsewhere(dd: &DataDir, repo: &Repo, id: Option<i64>) {
     let Ok(key) = super::peer::node_key(dd) else {
         return;
     };
-    for (name, r) in crate::peer::signout::tell_peers(&key, &peers, id) {
+    for (name, r) in crate::peer::signout::tell_peers(&key, &peers, id.at_home()) {
         if let Err(e) = r {
             eprintln!("could not tell {name} (sessions it holds end within a day): {e}");
         }

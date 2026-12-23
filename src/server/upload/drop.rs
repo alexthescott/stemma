@@ -11,6 +11,7 @@ use super::super::session::Session;
 use super::super::AppState;
 use super::{classify, refuse_bad_name, skip_ignored, with_upload, Staged, Verdict};
 use crate::model::Hash;
+use crate::repo::UserId;
 use crate::store::FileRecord;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -203,7 +204,7 @@ async fn store_from_slot(
 pub struct Lent(Mutex<HashMap<String, Loan>>);
 
 /// Who it was lent to, the clone, and when.
-type Loan = (i64, Arc<DropSlot>, Instant);
+type Loan = (UserId, Arc<DropSlot>, Instant);
 
 const LENT_TTL: Duration = Duration::from_secs(600);
 

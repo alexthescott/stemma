@@ -1,8 +1,9 @@
 //! Accounts another node vouches for, found by that node's key and the account's id there. Names
 //! are only a suggestion: a different "alex" made here is never the home node's "alex".
 
-use super::{validate_user_name, Repo, RepoError, Role};
+use super::{validate_user_name, Repo, RepoError, Role, UserId};
 use crate::db::to_sql_int;
+use crate::identity::signin::HomeUser;
 use rusqlite::{params, OptionalExtension, Transaction};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -34,7 +35,7 @@ pub(super) fn end_sessions_from(tx: &Transaction<'_>, home_node: &str) -> Result
 }
 
 /// The higher role per project wins; tokens, notes, favorites and project folders follow `into`.
-fn merge_into(tx: &Transaction<'_>, from: i64, into: i64) -> Result<()> {
+fn merge_into(tx: &Transaction<'_>, from: UserId, into: UserId) -> Result<()> {
     tx.execute(
         "UPDATE project_members SET role = (SELECT f.role FROM project_members f
              WHERE f.project_id = project_members.project_id AND f.user_id = ?1)
@@ -99,12 +100,12 @@ impl Repo {
     pub fn linked_user(
         &mut self,
         home_node: &str,
-        home_user: i64,
+        home_user: HomeUser,
         name: &str,
         peer_name: &str,
-    ) -> Result<(i64, String)> {
+    ) -> Result<(UserId, String)> {
         let home_node = &self.node_name(home_node)?;
-        let found: Option<(i64, String)> = self
+        let found: Option<(UserId, String)> = self
             .conn
             .query_row(
                 "SELECT id, name FROM users WHERE home_node = ?1 AND home_user = ?2",
@@ -132,7 +133,7 @@ impl Repo {
                 params![candidate, LINKED_MARKER, now, Role::Member.as_str(), home_node, home_user],
             )?;
             if n == 1 {
-                let id = self.conn.last_insert_rowid();
+                let id = UserId::last_inserted(&self.conn);
                 self.apply_claims_for(id)?;
                 return Ok((id, candidate));
             }
@@ -142,7 +143,7 @@ impl Repo {
 
     /// Signs out the account here for `home_user` of `home_node` (its password changed there, or
     /// the account is gone). Returns how many sessions ended.
-    pub fn end_linked_sessions(&mut self, home_node: &str, home_user: i64) -> Result<usize> {
+    pub fn end_linked_sessions(&mut self, home_node: &str, home_user: HomeUser) -> Result<usize> {
         Ok(self.conn.execute(
             "DELETE FROM sessions WHERE user_id IN
                (SELECT id FROM users WHERE home_node = ?1 AND home_user = ?2)",
@@ -153,7 +154,12 @@ impl Repo {
     /// Makes `user` one that `home_node` vouches for as `home_user`, keeping its id. Passkeys,
     /// invites and sessions go; tokens stay (docs/decisions/2026-12-06-account-home-move.md). A
     /// vouched account already made here for the same person is merged in first.
-    pub fn convert_to_linked(&mut self, user: i64, home_node: &str, home_user: i64) -> Result<()> {
+    pub fn convert_to_linked(
+        &mut self,
+        user: UserId,
+        home_node: &str,
+        home_user: HomeUser,
+    ) -> Result<()> {
         let home_node = self.node_name(home_node)?;
         let me = self
             .user_by_id(user)?
@@ -171,7 +177,7 @@ impl Repo {
             ));
         }
         let tx = self.conn.transaction()?;
-        let dup: Option<i64> = tx
+        let dup: Option<UserId> = tx
             .query_row(
                 "SELECT id FROM users WHERE home_node = ?1 AND home_user = ?2",
                 params![home_node, home_user],
@@ -204,7 +210,7 @@ impl Repo {
     }
 
     /// The key of the node that vouches for this account; `None` for one made here.
-    fn home_node(&self, user_id: i64) -> Result<Option<String>> {
+    fn home_node(&self, user_id: UserId) -> Result<Option<String>> {
         Ok(self
             .conn
             .query_row(
@@ -218,7 +224,7 @@ impl Repo {
 
     /// Whether this account may be a node admin here: one made here always may; one another node
     /// vouches for only while that node is paired as the same person's own.
-    pub fn may_be_admin(&self, user_id: i64) -> Result<bool> {
+    pub fn may_be_admin(&self, user_id: UserId) -> Result<bool> {
         let home = self.home_node(user_id)?;
         let Some(key) = home else { return Ok(true) };
         Ok(self
@@ -227,7 +233,7 @@ impl Repo {
     }
 
     /// For an account another node vouches for: that node's name here (or its key, if unpaired).
-    pub fn home_of(&self, user_id: i64) -> Result<Option<String>> {
+    pub fn home_of(&self, user_id: UserId) -> Result<Option<String>> {
         let home = self.home_node(user_id)?;
         let Some(key) = home else { return Ok(None) };
         Ok(Some(self.peer_by_key(&key)?.map_or(key, |p| p.name)))
@@ -236,6 +242,7 @@ impl Repo {
 
 #[cfg(test)]
 mod tests {
+    use crate::identity::signin::HomeUser;
     use crate::repo::testkit::repo;
     use crate::repo::Role;
 
@@ -246,15 +253,20 @@ mod tests {
         let (_t, mut r) = repo();
         r.create_user_with_role("alex", "$argon2id$x", Role::Admin)
             .unwrap();
-        let (id, name) = r.linked_user(HOME, 7, "alex", "macmini").unwrap();
+        let (id, name) = r
+            .linked_user(HOME, HomeUser::new(7), "alex", "macmini")
+            .unwrap();
         assert_eq!(name, "alex@macmini", "the local alex is someone else");
         // The same person again, even under a new name at home, is the same account.
         assert_eq!(
-            r.linked_user(HOME, 7, "alexander", "macmini").unwrap(),
+            r.linked_user(HOME, HomeUser::new(7), "alexander", "macmini")
+                .unwrap(),
             (id, name)
         );
         // Another account of the same node with the same name is a different person.
-        let (other, other_name) = r.linked_user(HOME, 8, "alex", "macmini").unwrap();
+        let (other, other_name) = r
+            .linked_user(HOME, HomeUser::new(8), "alex", "macmini")
+            .unwrap();
         assert_ne!(other, id);
         assert_eq!(other_name, "alex@macmini-2");
         let u = r.user_by_id(id).unwrap().unwrap();
@@ -271,7 +283,9 @@ mod tests {
         r.create_user_with_role("alex", "$argon2id$x", Role::Admin)
             .unwrap();
         r.add_peer("macmini", HOME, None).unwrap();
-        let (id, name) = r.linked_user(HOME, 7, "guest", "macmini").unwrap();
+        let (id, name) = r
+            .linked_user(HOME, HomeUser::new(7), "guest", "macmini")
+            .unwrap();
         let err = r.set_role(&name, Role::Admin).unwrap_err().to_string();
         assert!(err.contains("paired as your own"), "{err}");
         assert_eq!(r.user_by_name(&name).unwrap().unwrap().role, Role::Member);
@@ -298,7 +312,9 @@ mod tests {
             .unwrap();
         r.add_peer("macmini", HOME, None).unwrap();
         r.set_peer_kind("macmini", PeerKind::Same).unwrap();
-        let (_, name) = r.linked_user(HOME, 7, "guest", "macmini").unwrap();
+        let (_, name) = r
+            .linked_user(HOME, HomeUser::new(7), "guest", "macmini")
+            .unwrap();
         r.set_role(&name, Role::Admin).unwrap();
         // The local admin cannot step down and leave only a vouched one: it goes with the pairing.
         let err = r.set_role("alex", Role::Member).unwrap_err().to_string();
@@ -315,7 +331,9 @@ mod tests {
         );
         r.set_peer_signin("macmini", true).unwrap();
         assert!(r.signin_peer(HOME).unwrap().is_some());
-        let (id, _) = r.linked_user(HOME, 7, "alex", "macmini").unwrap();
+        let (id, _) = r
+            .linked_user(HOME, HomeUser::new(7), "alex", "macmini")
+            .unwrap();
         r.create_session(id, "s1", u64::MAX / 2).unwrap();
         assert!(r.session_user("s1").unwrap().is_some());
         r.set_peer_signin("macmini", false).unwrap();
@@ -345,7 +363,7 @@ mod tests {
         r.create_session(henry, "tok", r.now() + 100).unwrap();
         r.create_api_token(henry, "hash", "laptop", r.now() + 100)
             .unwrap();
-        r.convert_to_linked(henry, HOME, 3).unwrap();
+        r.convert_to_linked(henry, HOME, HomeUser::new(3)).unwrap();
         let u = r.user_by_id(henry).unwrap().unwrap();
         assert_eq!(u.name, "henry");
         assert_eq!(r.home_of(henry).unwrap().as_deref(), Some(HOME));
@@ -364,7 +382,12 @@ mod tests {
             .unwrap(),
             Access::Owner
         );
-        assert_eq!(r.linked_user(HOME, 3, "henry", "win").unwrap().0, henry);
+        assert_eq!(
+            r.linked_user(HOME, HomeUser::new(3), "henry", "win")
+                .unwrap()
+                .0,
+            henry
+        );
     }
 
     #[test]
@@ -373,10 +396,18 @@ mod tests {
         let root = r
             .create_user_with_role("root", "$argon2id$x", Role::Admin)
             .unwrap();
-        let err = r.convert_to_linked(root, HOME, 3).unwrap_err().to_string();
+        let err = r
+            .convert_to_linked(root, HOME, HomeUser::new(3))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("admin"), "{err}");
-        let (guest, _) = r.linked_user(HOME, 7, "guest", "macmini").unwrap();
-        let err = r.convert_to_linked(guest, HOME, 9).unwrap_err().to_string();
+        let (guest, _) = r
+            .linked_user(HOME, HomeUser::new(7), "guest", "macmini")
+            .unwrap();
+        let err = r
+            .convert_to_linked(guest, HOME, HomeUser::new(9))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("another node"), "{err}");
     }
 
@@ -389,7 +420,9 @@ mod tests {
         let henry = r
             .create_user_with_role("henry", "$argon2id$x", Role::Member)
             .unwrap();
-        let (old, old_name) = r.linked_user(HOME, 3, "henry", "win").unwrap();
+        let (old, old_name) = r
+            .linked_user(HOME, HomeUser::new(3), "henry", "win")
+            .unwrap();
         let (a, b) = (
             r.create_project("a").unwrap(),
             r.create_project("b").unwrap(),
@@ -397,7 +430,7 @@ mod tests {
         r.set_member(a, "henry", Access::Viewer).unwrap();
         r.set_member(a, &old_name, Access::Editor).unwrap();
         r.set_member(b, &old_name, Access::Viewer).unwrap();
-        r.convert_to_linked(henry, HOME, 3).unwrap();
+        r.convert_to_linked(henry, HOME, HomeUser::new(3)).unwrap();
         assert!(r.user_by_id(old).unwrap().is_none());
         assert_eq!(
             r.access(

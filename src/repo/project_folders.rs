@@ -1,7 +1,7 @@
 //! Each person's own folders on the project list. Nobody else sees them, they never sync, and
 //! moving a project in or out changes nothing about the project (docs/spec.md, "Project folders").
 
-use super::{ProjectId, Repo, RepoError};
+use super::{ProjectId, Repo, RepoError, UserId};
 use crate::db::{to_sql_int, QueryAll};
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeMap;
@@ -43,7 +43,7 @@ fn taken(e: rusqlite::Error, name: &str) -> RepoError {
 
 impl Repo {
     /// By name, case ignored.
-    pub fn project_folders(&self, user_id: i64) -> Result<Vec<ProjectFolder>> {
+    pub fn project_folders(&self, user_id: UserId) -> Result<Vec<ProjectFolder>> {
         Ok(self.conn.query_all(
             "SELECT id, name FROM project_folders WHERE user_id = ?1 ORDER BY name COLLATE NOCASE, id",
             [user_id],
@@ -57,7 +57,7 @@ impl Repo {
     }
 
     /// Which of this person's folders each placed project sits in.
-    pub fn project_folder_placements(&self, user_id: i64) -> Result<BTreeMap<ProjectId, i64>> {
+    pub fn project_folder_placements(&self, user_id: UserId) -> Result<BTreeMap<ProjectId, i64>> {
         Ok(self.conn.query_all(
             "SELECT project_id, folder_id FROM project_folder_items WHERE user_id = ?1",
             [user_id],
@@ -65,7 +65,7 @@ impl Repo {
         )?)
     }
 
-    pub fn create_project_folder(&mut self, user_id: i64, name: &str) -> Result<ProjectFolder> {
+    pub fn create_project_folder(&mut self, user_id: UserId, name: &str) -> Result<ProjectFolder> {
         let name = folder_name(name)?;
         let held: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM project_folders WHERE user_id = ?1",
@@ -92,7 +92,7 @@ impl Repo {
 
     pub fn rename_project_folder(
         &mut self,
-        user_id: i64,
+        user_id: UserId,
         folder: i64,
         name: &str,
     ) -> Result<ProjectFolder> {
@@ -111,7 +111,7 @@ impl Repo {
     }
 
     /// The projects in it go back to the top of the list; nothing else changes.
-    pub fn delete_project_folder(&mut self, user_id: i64, folder: i64) -> Result<()> {
+    pub fn delete_project_folder(&mut self, user_id: UserId, folder: i64) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute(
             "DELETE FROM project_folder_items WHERE folder_id = ?2 AND user_id = ?1",
@@ -132,7 +132,7 @@ impl Repo {
     /// can see the project.
     pub fn place_project(
         &mut self,
-        user_id: i64,
+        user_id: UserId,
         project: ProjectId,
         folder: Option<i64>,
     ) -> Result<()> {
@@ -170,7 +170,7 @@ fn no_folder() -> RepoError {
 
 /// When two accounts become one, `from`'s folders join `into`'s: same-named folders merge, and
 /// where both placed a project, `into`'s placement wins.
-pub(super) fn merge_folders(tx: &Transaction<'_>, from: i64, into: i64) -> Result<()> {
+pub(super) fn merge_folders(tx: &Transaction<'_>, from: UserId, into: UserId) -> Result<()> {
     tx.execute(
         "UPDATE project_folder_items SET folder_id = (
              SELECT i.id FROM project_folders f JOIN project_folders i ON i.name = f.name
@@ -191,7 +191,7 @@ pub(super) fn merge_folders(tx: &Transaction<'_>, from: i64, into: i64) -> Resul
     forget_user(tx, from)
 }
 
-pub(super) fn forget_user(tx: &Transaction<'_>, user: i64) -> Result<()> {
+pub(super) fn forget_user(tx: &Transaction<'_>, user: UserId) -> Result<()> {
     tx.execute(
         "DELETE FROM project_folder_items WHERE user_id = ?1",
         [user],
@@ -213,12 +213,12 @@ mod tests {
         (dir, repo)
     }
 
-    fn user(r: &mut Repo, name: &str) -> i64 {
+    fn user(r: &mut Repo, name: &str) -> UserId {
         r.create_user_with_role(name, "$argon2id$x", Role::Member)
             .unwrap()
     }
 
-    fn names(r: &Repo, u: i64) -> Vec<String> {
+    fn names(r: &Repo, u: UserId) -> Vec<String> {
         r.project_folders(u)
             .unwrap()
             .into_iter()

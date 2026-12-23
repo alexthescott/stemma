@@ -8,6 +8,7 @@ use super::session::{self, Session};
 use super::state::AppState;
 use crate::client::now_secs as now;
 use crate::identity::signin::{self, Assertion, Request};
+use crate::repo::UserId;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::Response;
@@ -136,7 +137,7 @@ pub(super) async fn vouch(
             "purpose": req.purpose,
         })));
     }
-    let a = signin::vouch(state.node(), &req, s.user_id, &s.name).map_err(bad)?;
+    let a = signin::vouch(state.node(), &req, s.user_id.at_home(), &s.name).map_err(bad)?;
     match purpose {
         Purpose::SignIn => log_info!("signin", "vouched for {} at {}", s.name, peer.name),
         Purpose::SameAccount => log_info!(
@@ -217,7 +218,7 @@ pub(super) async fn finish(
 
 /// Ends sessions this node vouched for on every paired node now, not within the day. In the
 /// background: never waited on.
-pub(super) fn sign_out_elsewhere(state: &AppState, user: i64) {
+pub(super) fn sign_out_elsewhere(state: &AppState, user: UserId) {
     let st = state.clone();
     tokio::spawn(async move {
         let peers = match st.with_read(crate::repo::Repo::list_peers).await {
@@ -231,7 +232,7 @@ pub(super) fn sign_out_elsewhere(state: &AppState, user: i64) {
             }
         };
         let _ = tokio::task::spawn_blocking(move || {
-            for (name, r) in crate::peer::signout::tell_peers(st.node(), &peers, user) {
+            for (name, r) in crate::peer::signout::tell_peers(st.node(), &peers, user.at_home()) {
                 match r {
                     Ok(()) => log_info!("signin", "told {name} to sign out an account of ours"),
                     Err(e) => {

@@ -1,13 +1,19 @@
 //! Asks paired nodes to end vouched sessions of one of this node's people (docs/sync-model.md).
 //! Best effort: a node that is off misses it, and its session still ends within a day.
 
+use crate::identity::signin::HomeUser;
 use crate::identity::{NodeKey, SignFor};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
 use crate::repo::Peer;
 use serde_json::json;
 
-pub fn signout(key: &NodeKey, peer_url: &str, peer_key: &str, user: i64) -> Result<(), String> {
+pub fn signout(
+    key: &NodeKey,
+    peer_url: &str,
+    peer_key: &str,
+    user: HomeUser,
+) -> Result<(), String> {
     let server = parse_server_url(peer_url).map_err(|e| e.to_string())?;
     check_transport(&server).map_err(|e| e.to_string())?;
     let reply = Http::new(&server, None)
@@ -24,7 +30,11 @@ pub fn signout(key: &NodeKey, peer_url: &str, peer_key: &str, user: i64) -> Resu
 }
 
 /// Peers without an address are skipped.
-pub fn tell_peers(key: &NodeKey, peers: &[Peer], user: i64) -> Vec<(String, Result<(), String>)> {
+pub fn tell_peers(
+    key: &NodeKey,
+    peers: &[Peer],
+    user: HomeUser,
+) -> Vec<(String, Result<(), String>)> {
     peers
         .iter()
         .filter_map(|p| {

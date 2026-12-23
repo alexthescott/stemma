@@ -175,6 +175,7 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::signin::HomeUser;
     use crate::identity::NodeKey;
     use crate::repo::testkit::repo;
 
@@ -222,11 +223,14 @@ mod tests {
             1
         );
         assert_eq!(
-            r.user_for_identity(&old, 7).unwrap(),
-            r.user_for_identity(&id, 7).unwrap(),
+            r.user_for_identity(&old, HomeUser::new(7)).unwrap(),
+            r.user_for_identity(&id, HomeUser::new(7)).unwrap(),
             "the person is found by either name"
         );
-        assert!(r.user_for_identity(&id, 7).unwrap().is_some());
+        assert!(r
+            .user_for_identity(&id, HomeUser::new(7))
+            .unwrap()
+            .is_some());
 
         assert!(matches!(r.accept_binding(&b).unwrap(), Bound::Already(_)));
     }

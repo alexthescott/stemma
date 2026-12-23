@@ -1,4 +1,5 @@
 use super::tests::*;
+use crate::identity::signin::HomeUser;
 use crate::identity::{
     NodeKey, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS, MAX_SKEW_SECS,
     PAIRING_AUDIENCE,
@@ -6,6 +7,7 @@ use crate::identity::{
 use crate::peer::pairing::pairing_mac;
 use crate::repo::testkit::by;
 use crate::repo::Repo;
+use crate::repo::UserId;
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -989,9 +991,16 @@ async fn labels_and_notes_are_served_only_for_shared_projects_and_never_favorite
             let head = repo.line_head(pid, "main").unwrap().unwrap();
             let f = repo.manifest_of(&head).unwrap().entries()[0].file_hash;
             repo.set_label(pid, &f, Some("green"), "alex").unwrap();
-            repo.add_note(pid, &f, 1, "alex", &format!("about {name}"))
+            repo.add_note(
+                pid,
+                &f,
+                UserId::for_test(1),
+                "alex",
+                &format!("about {name}"),
+            )
+            .unwrap();
+            repo.set_favorite(pid, UserId::for_test(1), &f, true)
                 .unwrap();
-            repo.set_favorite(pid, 1, &f, true).unwrap();
             if name == "album" {
                 file = Some(f);
             }
@@ -1038,13 +1047,29 @@ async fn waveform_comments_go_only_to_a_peer_that_asks_for_them() {
         let pid = repo.project_id("album").unwrap();
         let head = repo.line_head(pid, "main").unwrap().unwrap();
         let f = repo.manifest_of(&head).unwrap().entries()[0].file_hash;
-        repo.add_note(pid, &f, 1, "alex", "an ordinary note")
+        repo.add_note(pid, &f, UserId::for_test(1), "alex", "an ordinary note")
             .unwrap();
         let c = repo
-            .add_comment(pid, &f, 1, "alex", "at half a minute", Some(30_000), None)
+            .add_comment(
+                pid,
+                &f,
+                UserId::for_test(1),
+                "alex",
+                "at half a minute",
+                Some(30_000),
+                None,
+            )
             .unwrap();
-        repo.add_comment(pid, &f, 1, "alex", "a reply", None, Some(&c.id))
-            .unwrap();
+        repo.add_comment(
+            pid,
+            &f,
+            UserId::for_test(1),
+            "alex",
+            "a reply",
+            None,
+            Some(&c.id),
+        )
+        .unwrap();
     }
     let path = format!("/api/peer/projects/{}/filemeta", s.album_uid);
     let plain = call(&s.env, &s.bob, "GET", &path, None).await.json();
@@ -1419,10 +1444,12 @@ async fn a_paired_node_signs_out_only_the_people_it_vouched_for() {
     let other = NodeKey::generate();
     let (mine, theirs) = {
         let mut r = Repo::open(&w.env.dd).unwrap();
-        let (mine, _) = r.linked_user(&bob.public_hex(), 7, "alex", "bob").unwrap();
+        let (mine, _) = r
+            .linked_user(&bob.public_hex(), HomeUser::new(7), "alex", "bob")
+            .unwrap();
         // Another node's account with the same id there is someone else.
         let (theirs, _) = r
-            .linked_user(&other.public_hex(), 7, "alex", "carol")
+            .linked_user(&other.public_hex(), HomeUser::new(7), "alex", "carol")
             .unwrap();
         r.create_session(mine, "s-mine", u64::MAX / 2).unwrap();
         r.create_session(theirs, "s-theirs", u64::MAX / 2).unwrap();
@@ -1776,7 +1803,7 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
     let mut forged = signin::vouch(
         &stranger,
         &req(Some(signin::SAME_ACCOUNT), now()),
-        1,
+        HomeUser::new(1),
         "alex",
     )
     .unwrap();
@@ -1786,7 +1813,7 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
     let stale = signin::vouch(
         &home,
         &req(Some(signin::SAME_ACCOUNT), now() - 10_000),
-        1,
+        HomeUser::new(1),
         "alex",
     )
     .unwrap();
@@ -1803,13 +1830,13 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
             now(),
             Some(signin::SAME_ACCOUNT),
         ),
-        1,
+        HomeUser::new(1),
         "alex",
     )
     .unwrap();
     assert_eq!(ask(&other).await.status, StatusCode::FORBIDDEN);
     // A plain sign-in answer is not an agreement to pair.
-    let plain = signin::vouch(&home, &req(None, now()), 1, "alex").unwrap();
+    let plain = signin::vouch(&home, &req(None, now()), HomeUser::new(1), "alex").unwrap();
     assert_eq!(ask(&plain).await.status, StatusCode::FORBIDDEN);
     let r = call(
         &w.env,
@@ -1831,7 +1858,13 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert_eq!(kind(), crate::repo::PeerKind::Other, "none of that counted");
 
-    let good = signin::vouch(&home, &req(Some(signin::SAME_ACCOUNT), now()), 1, "alex").unwrap();
+    let good = signin::vouch(
+        &home,
+        &req(Some(signin::SAME_ACCOUNT), now()),
+        HomeUser::new(1),
+        "alex",
+    )
+    .unwrap();
     let r = ask(&good).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
     assert_eq!(kind(), crate::repo::PeerKind::Same);

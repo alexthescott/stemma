@@ -1,4 +1,6 @@
 use super::tests::*;
+use crate::identity::signin::HomeUser;
+use crate::repo::UserId;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
@@ -794,7 +796,7 @@ async fn a_member_moves_their_account_home_to_their_own_node() {
     let (id, name, tokens, offered) = a
         .state
         .with_repo(move |r| {
-            let (id, name) = r.linked_user(&kb, 1, "alex", "pc")?;
+            let (id, name) = r.linked_user(&kb, HomeUser::new(1), "alex", "pc")?;
             let allowed = r.peer_by_name("pc")?;
             let offered: Vec<String> = r
                 .peer_projects(allowed.id)?
@@ -808,7 +810,7 @@ async fn a_member_moves_their_account_home_to_their_own_node() {
     assert_eq!(name, "henry");
     assert_eq!(tokens, 1);
     assert_eq!(offered, vec!["songs".to_owned()]);
-    assert!(id > 0);
+    assert!(id > UserId::for_test(0));
 }
 
 #[tokio::test]

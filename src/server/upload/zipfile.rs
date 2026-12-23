@@ -7,6 +7,7 @@ use super::{
     MAX_UNPACKED_BYTES, RATIO_CHECK_FLOOR,
 };
 use crate::ingest::IgnoreRules;
+use crate::repo::UserId;
 use crate::server::error::blocking;
 use crate::store::{ingest_reader_unsynced, StoreError};
 use axum::extract::{Path, Request, State};
@@ -229,7 +230,7 @@ pub async fn zip(
 pub(super) async fn unpack_into(
     state: &AppState,
     id: &str,
-    user_id: i64,
+    user_id: UserId,
     rules: crate::ingest::IgnoreRules,
     tmp: std::path::PathBuf,
 ) -> ApiResult<Value> {

@@ -11,7 +11,7 @@ use crate::client::now_secs as now;
 use crate::identity::random_hex;
 use crate::identity::signin::{self, Assertion, SIGNIN_TTL_SECS};
 use crate::locks::LockOrRecover;
-use crate::repo::{Peer, Repo};
+use crate::repo::{Peer, Repo, UserId};
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -70,7 +70,7 @@ pub(super) struct Pending {
     home: String,
     purpose: Purpose,
     /// `None` for a sign-in: nobody is signed in yet.
-    user: Option<i64>,
+    user: Option<UserId>,
     until: u64,
 }
 
@@ -125,7 +125,7 @@ pub(super) fn begin(
     back: &str,
     (home_key, url): (&str, &str),
     purpose: Purpose,
-    user: Option<i64>,
+    user: Option<UserId>,
 ) -> ApiResult<Started> {
     let nonce = random_hex(16);
     let t = now();
@@ -194,7 +194,7 @@ pub(super) fn claim(
     state: &AppState,
     a: &Assertion,
     purpose: Purpose,
-    user: Option<i64>,
+    user: Option<UserId>,
 ) -> ApiResult<()> {
     let t = now();
     let waiting = state.0.handshakes.lock_or_recover().remove(&a.nonce);

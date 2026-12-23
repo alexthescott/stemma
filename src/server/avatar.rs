@@ -47,7 +47,12 @@ pub async fn get_for_user(
     Path(user): Path<i64>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let found = state.with_read(move |r| r.avatar(user)).await?;
+    let found = state
+        .with_read(move |r| match r.user_id(user)? {
+            Some(id) => r.avatar(id),
+            None => Ok(None),
+        })
+        .await?;
     picture(found, &headers)
 }
 

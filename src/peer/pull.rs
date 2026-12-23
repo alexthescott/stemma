@@ -4,6 +4,7 @@
 
 use super::PeerRef;
 use crate::failure::Failure;
+use crate::identity::signin::HomeUser;
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
 use crate::parallel::{retry, Attempt};
@@ -54,7 +55,7 @@ pub trait Source: Sync {
 pub struct RemoteMember {
     /// Home node public key; `user` is the account id there.
     pub home: String,
-    pub user: i64,
+    pub user: HomeUser,
     pub name: String,
     pub access: Access,
 }
@@ -877,7 +878,7 @@ fn parse_members(list: &[serde_json::Value]) -> Result<Vec<RemoteMember>, String
         };
         out.push(RemoteMember {
             home: home.to_owned(),
-            user,
+            user: HomeUser::new(user),
             name: name.to_owned(),
             access,
         });
@@ -1119,6 +1120,7 @@ mod tests {
         .is_err());
     }
     use crate::repo::ProjectId;
+    use crate::repo::UserId;
     use crate::repo::Who;
 
     use std::sync::atomic::AtomicBool;
@@ -1962,7 +1964,7 @@ mod tests {
         assert_eq!(first.meta.labels, 1);
         assert_eq!(first.meta.notes_added, 1);
         let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
-        let v = bob.file_meta_view(pid, 0).unwrap();
+        let v = bob.file_meta_view(pid, UserId::for_test(0)).unwrap();
         assert_eq!(v.labels[0].hash, song);
         assert_eq!(v.labels[0].color.as_deref(), Some("green"));
         assert_eq!(v.notes[0].0.text, "final take");
@@ -1972,7 +1974,7 @@ mod tests {
         let again = pull(&mut bob, &src).unwrap();
         assert_eq!(again.meta, MetaMerge::default());
         assert_eq!(
-            bob.file_meta_view(pid, 0).unwrap().labels[0]
+            bob.file_meta_view(pid, UserId::for_test(0)).unwrap().labels[0]
                 .color
                 .as_deref(),
             Some("red")
@@ -1999,7 +2001,7 @@ mod tests {
         let first = pull(&mut bob, &src).unwrap();
         assert_eq!(first.meta.notes_added, 2);
         let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
-        let notes = bob.file_meta_view(pid, 0).unwrap().notes;
+        let notes = bob.file_meta_view(pid, UserId::for_test(0)).unwrap().notes;
         let top = notes.iter().find(|(n, _)| n.at_ms == Some(30_000)).unwrap();
         assert!(notes
             .iter()
@@ -2262,7 +2264,7 @@ mod tests {
         src: Fake,
         alex_on: [String; 2],
         a_key: String,
-        eve: i64,
+        eve: UserId,
         b: Repo,
         c: Repo,
     }
@@ -2292,7 +2294,9 @@ mod tests {
                 crate::repo::Role::Admin,
             )
             .unwrap();
-            let (_, n) = r.linked_user(&a_key, alex, "alex", "alice").unwrap();
+            let (_, n) = r
+                .linked_user(&a_key, alex.at_home(), "alex", "alice")
+                .unwrap();
             names.push(n);
             (d, r)
         };
@@ -2324,7 +2328,7 @@ mod tests {
         let pid = t.b.project_id("album").unwrap();
         assert_eq!(
             t.b.claims_via(pid, KEY).unwrap(),
-            [(t.a_key.clone(), t.eve)]
+            [(t.a_key.clone(), t.eve.at_home())]
         );
 
         // C is someone else's node: only the owners come, and eve is not even named to it.
@@ -2343,7 +2347,9 @@ mod tests {
         assert_eq!(id(&t.b, &t.alex_on[0]), id(&t.c, &t.alex_on[1]));
 
         // Eve signs in to B through her home node later: her access is waiting for her.
-        let (eve_b, _) = t.b.linked_user(&t.a_key, t.eve, "eve", "alice").unwrap();
+        let (eve_b, _) =
+            t.b.linked_user(&t.a_key, t.eve.at_home(), "eve", "alice")
+                .unwrap();
         assert_eq!(
             t.b.access(
                 pid,
@@ -2367,8 +2373,10 @@ mod tests {
             t.b.create_user_with_role("friend", "$argon2id$x", crate::repo::Role::Member)
                 .unwrap();
         t.b.set_member_by_id(pid, friend, Access::Viewer).unwrap();
-        let (eve_b, _) = t.b.linked_user(&t.a_key, t.eve, "eve", "alice").unwrap();
-        let level = |r: &Repo, u: i64| {
+        let (eve_b, _) =
+            t.b.linked_user(&t.a_key, t.eve.at_home(), "eve", "alice")
+                .unwrap();
+        let level = |r: &Repo, u: UserId| {
             r.access(
                 pid,
                 Who {

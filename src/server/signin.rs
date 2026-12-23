@@ -3,7 +3,7 @@ use super::locality::Browser;
 use super::session::{ClientIp, Session};
 use super::state::AppState;
 use super::{auth, session};
-use crate::repo::Role;
+use crate::repo::{Role, UserId};
 use crate::server::error::blocking;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -27,7 +27,7 @@ pub(crate) async fn check_credentials(
     ip: &ClientIp,
     name: &str,
     password: String,
-) -> ApiResult<i64> {
+) -> ApiResult<UserId> {
     // Names are attacker-chosen text; only the first 64 characters take part in the key.
     let keys = [
         ip.0.clone(),
@@ -112,7 +112,7 @@ pub(super) async fn login(
 
 pub(crate) async fn issue_session(
     state: &AppState,
-    user_id: i64,
+    user_id: UserId,
     name: &str,
     headers: &HeaderMap,
 ) -> ApiResult<Response> {
@@ -145,7 +145,7 @@ pub(crate) enum AdminMode {
 
 pub(crate) async fn issue_session_for(
     state: &AppState,
-    user_id: i64,
+    user_id: UserId,
     name: &str,
     headers: &HeaderMap,
     ttl_secs: u64,

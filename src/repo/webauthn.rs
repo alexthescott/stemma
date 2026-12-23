@@ -1,7 +1,7 @@
 //! Passkey storage, agnostic of `webauthn-rs`: an opaque credential id plus the serialized
 //! `Passkey` JSON. The server owns the ceremony and the webauthn-rs types.
 
-use super::{Repo, RepoError};
+use super::{Repo, RepoError, UserId};
 use crate::db::{from_sql_int, to_sql_int, QueryAll};
 use rusqlite::{params, OptionalExtension};
 
@@ -26,7 +26,7 @@ pub struct StoredCred {
 impl Repo {
     /// The user's stable discoverable-login handle, creating one on first use. Discoverable
     /// (usernameless) login maps the handle the authenticator returns back to this user.
-    pub fn ensure_webauthn_handle(&mut self, user_id: i64) -> Result<String> {
+    pub fn ensure_webauthn_handle(&mut self, user_id: UserId) -> Result<String> {
         let tx = self.conn.transaction()?;
         let existing: Option<Option<String>> = tx
             .query_row(
@@ -57,7 +57,7 @@ impl Repo {
     pub fn user_by_webauthn_handle(
         &self,
         handle: &str,
-    ) -> Result<Option<(i64, String, super::Role)>> {
+    ) -> Result<Option<(UserId, String, super::Role)>> {
         Ok(self
             .conn
             .query_row(
@@ -78,7 +78,7 @@ impl Repo {
     /// (its credential id is unique).
     pub fn add_credential(
         &mut self,
-        user_id: i64,
+        user_id: UserId,
         cred_id: &str,
         passkey_json: &str,
         name: &str,
@@ -99,7 +99,7 @@ impl Repo {
 
     /// Whether the user has a passkey made for `rp_id`. Rows from before rp_id was recorded
     /// count as `localhost`.
-    pub fn has_passkey_for(&self, user_id: i64, rp_id: &str) -> Result<bool> {
+    pub fn has_passkey_for(&self, user_id: UserId, rp_id: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM webauthn_credentials
                WHERE user_id = ?1 AND COALESCE(rp_id, 'localhost') = ?2)",
@@ -120,7 +120,7 @@ impl Repo {
     }
 
     /// No key material.
-    pub fn credentials_for_user(&self, user_id: i64) -> Result<Vec<CredentialInfo>> {
+    pub fn credentials_for_user(&self, user_id: UserId) -> Result<Vec<CredentialInfo>> {
         Ok(self.conn.query_all(
             "SELECT id, name, created_at, last_used FROM webauthn_credentials
              WHERE user_id = ?1 ORDER BY created_at",
@@ -136,7 +136,7 @@ impl Repo {
         )?)
     }
 
-    pub fn stored_passkeys_for_user(&self, user_id: i64) -> Result<Vec<StoredCred>> {
+    pub fn stored_passkeys_for_user(&self, user_id: UserId) -> Result<Vec<StoredCred>> {
         Ok(self.conn.query_all(
             "SELECT cred_id, passkey FROM webauthn_credentials WHERE user_id = ?1",
             [user_id],
@@ -151,7 +151,7 @@ impl Repo {
 
     /// `(row id, passkey JSON)` per credential, for the server to read each one's algorithm.
     /// The JSON holds the public key: it never goes into an answer or a log.
-    pub fn passkeys_by_id(&self, user_id: i64) -> Result<Vec<(i64, String)>> {
+    pub fn passkeys_by_id(&self, user_id: UserId) -> Result<Vec<(i64, String)>> {
         Ok(self.conn.query_all(
             "SELECT id, passkey FROM webauthn_credentials WHERE user_id = ?1",
             [user_id],
@@ -180,7 +180,7 @@ impl Repo {
     }
 
     /// Removes one of the caller's passkeys. `Ok(false)` if it wasn't theirs or doesn't exist.
-    pub fn delete_credential(&mut self, user_id: i64, id: i64) -> Result<bool> {
+    pub fn delete_credential(&mut self, user_id: UserId, id: i64) -> Result<bool> {
         let n = self.conn.execute(
             "DELETE FROM webauthn_credentials WHERE id = ?1 AND user_id = ?2",
             params![id, user_id],

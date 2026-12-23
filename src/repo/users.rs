@@ -1,4 +1,4 @@
-use super::{validate_user_name, Repo, RepoError};
+use super::{validate_user_name, Repo, RepoError, UserId};
 use crate::db::{from_sql_int, to_sql_int, QueryAll};
 use rusqlite::{params, OptionalExtension};
 
@@ -41,7 +41,7 @@ impl Role {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserInfo {
-    pub id: i64,
+    pub id: UserId,
     pub name: String,
     pub role: Role,
     /// Invited but has not chosen a password yet.
@@ -50,7 +50,7 @@ pub struct UserInfo {
 }
 
 /// Everything the account could sign in with, apart from its password.
-fn revoke_credentials(tx: &rusqlite::Transaction<'_>, user: i64) -> Result<()> {
+fn revoke_credentials(tx: &rusqlite::Transaction<'_>, user: UserId) -> Result<()> {
     for sql in [
         "DELETE FROM sessions WHERE user_id = ?1",
         "DELETE FROM api_tokens WHERE user_id = ?1",
@@ -68,7 +68,7 @@ impl Repo {
         name: &str,
         password_hash: &str,
         role: Role,
-    ) -> Result<i64> {
+    ) -> Result<UserId> {
         validate_user_name(name)?;
         if password_hash.is_empty() {
             return Err(RepoError::Invalid("password hash must not be empty".into()));
@@ -77,12 +77,12 @@ impl Repo {
     }
 
     /// Creates an account that can't log in until an invite is accepted.
-    pub fn add_pending_user(&mut self, name: &str, role: Role) -> Result<i64> {
+    pub fn add_pending_user(&mut self, name: &str, role: Role) -> Result<UserId> {
         validate_user_name(name)?;
         self.insert_user(name, "", role)
     }
 
-    fn insert_user(&mut self, name: &str, password_hash: &str, role: Role) -> Result<i64> {
+    fn insert_user(&mut self, name: &str, password_hash: &str, role: Role) -> Result<UserId> {
         let now = to_sql_int(self.now());
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO users (name, password_hash, created_at, role) VALUES (?1, ?2, ?3, ?4)",
@@ -91,7 +91,7 @@ impl Repo {
         if n == 0 {
             return Err(RepoError::AlreadyExists(format!("user {name:?}")));
         }
-        Ok(self.conn.last_insert_rowid())
+        Ok(UserId::last_inserted(&self.conn))
     }
 
     pub fn user_by_name(&self, name: &str) -> Result<Option<UserInfo>> {
@@ -105,7 +105,7 @@ impl Repo {
             .optional()?)
     }
 
-    pub fn user_by_id(&self, id: i64) -> Result<Option<UserInfo>> {
+    pub fn user_by_id(&self, id: UserId) -> Result<Option<UserInfo>> {
         Ok(self
             .conn
             .query_row(
@@ -129,7 +129,7 @@ impl Repo {
             .ok_or_else(|| RepoError::NotFound(format!("user {name:?}")))
     }
 
-    fn admin_count_excluding(&self, id: i64) -> Result<i64> {
+    fn admin_count_excluding(&self, id: UserId) -> Result<i64> {
         Ok(self.conn.query_row(
             // Only accounts made here count: an admin another node vouches for goes with the
             // pairing.
@@ -173,10 +173,10 @@ impl Repo {
         &mut self,
         token_hash: &str,
         password_hash: &str,
-    ) -> Result<(i64, String)> {
+    ) -> Result<(UserId, String)> {
         let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
-        let found: Option<(i64, String)> = tx
+        let found: Option<(UserId, String)> = tx
             .query_row(
                 "SELECT u.id, u.name FROM invites i JOIN users u ON u.id = i.user_id
                  WHERE i.token_hash = ?1 AND i.expires_at > ?2",
@@ -282,7 +282,7 @@ impl Repo {
     }
 
     /// Names of the projects (archived ones too) where this user is an owner and nobody else is.
-    fn projects_only_owned_by(&self, user: i64) -> Result<Vec<String>> {
+    fn projects_only_owned_by(&self, user: UserId) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT p.name FROM projects p
              JOIN project_members m ON m.project_id = p.id AND m.user_id = ?1 AND m.role = 'owner'

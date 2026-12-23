@@ -1,8 +1,9 @@
 //! Per-project access: only a membership row grants it, admins included. No access is reported as
 //! not-found so a project's existence is not revealed.
 
-use super::{ProjectId, ProjectInfo, Repo, RepoError, Role};
+use super::{ProjectId, ProjectInfo, Repo, RepoError, Role, UserId};
 use crate::db::QueryAll;
+use crate::identity::signin::HomeUser;
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
 
@@ -59,7 +60,7 @@ pub struct Member {
 #[derive(Clone, Copy)]
 pub struct Claim<'a> {
     pub home_node: &'a str,
-    pub home_user: i64,
+    pub home_user: HomeUser,
     /// Only a suggestion for their name here.
     pub name: &'a str,
     pub access: Access,
@@ -67,7 +68,7 @@ pub struct Claim<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Who {
-    pub user_id: i64,
+    pub user_id: UserId,
     #[expect(
         dead_code,
         reason = "kept for a future access policy; the first one to read it removes this"
@@ -180,7 +181,7 @@ impl Repo {
 
     /// The named user, or else the only admin. With several admins one must be named, so a project
     /// is never owned by accident (or by nobody, which would hide it).
-    pub fn cli_owner(&self, named: Option<&str>) -> Result<i64> {
+    pub fn cli_owner(&self, named: Option<&str>) -> Result<UserId> {
         if let Some(name) = named {
             return Ok(self
                 .user_by_name(name)?
@@ -238,7 +239,7 @@ impl Repo {
     }
 
     #[cfg(test)]
-    pub fn set_creator(&mut self, project: ProjectId, user_id: i64) -> Result<()> {
+    pub fn set_creator(&mut self, project: ProjectId, user_id: UserId) -> Result<()> {
         self.conn.execute(
             "UPDATE projects SET created_by = ?2 WHERE id = ?1",
             params![project, user_id],
@@ -247,7 +248,7 @@ impl Repo {
     }
 
     /// The person who created (or forked) the project stays an owner for good.
-    fn ensure_not_creator(&self, project: ProjectId, user_id: i64) -> Result<()> {
+    fn ensure_not_creator(&self, project: ProjectId, user_id: UserId) -> Result<()> {
         let pinned: bool = self.conn.query_row(
             "SELECT created_by = ?2 FROM projects WHERE id = ?1",
             params![project, user_id],
@@ -262,7 +263,7 @@ impl Repo {
     }
 
     /// A project must keep at least one owner, or nobody could share or delete it.
-    fn ensure_not_last_owner(&self, project: ProjectId, user_id: i64) -> Result<()> {
+    fn ensure_not_last_owner(&self, project: ProjectId, user_id: UserId) -> Result<()> {
         let (is_owner, owners): (bool, i64) = self.conn.query_row(
             "SELECT COALESCE(SUM(user_id = ?2), 0) > 0, COUNT(*) FROM project_members
              WHERE project_id = ?1 AND role = 'owner'",
@@ -280,7 +281,7 @@ impl Repo {
     pub fn set_member_by_id(
         &mut self,
         project: ProjectId,
-        user_id: i64,
+        user_id: UserId,
         access: Access,
     ) -> Result<()> {
         if access == Access::None {
@@ -302,8 +303,8 @@ impl Repo {
 
     /// `(home node key, account id there)`: this node's own for a local account, the vouching
     /// node's for a visitor. Names are never used to match people.
-    pub fn identity_of(&self, user_id: i64) -> Result<(String, i64)> {
-        let home: Option<(Option<String>, Option<i64>)> = self
+    pub fn identity_of(&self, user_id: UserId) -> Result<(String, HomeUser)> {
+        let home: Option<(Option<String>, Option<HomeUser>)> = self
             .conn
             .query_row(
                 "SELECT home_node, home_user FROM users WHERE id = ?1",
@@ -314,11 +315,15 @@ impl Repo {
         match home {
             None => Err(RepoError::NotFound(format!("user {user_id}"))),
             Some((Some(node), Some(user))) => Ok((node, user)),
-            Some(_) => Ok((self.node.public_hex(), user_id)),
+            Some(_) => Ok((self.node.public_hex(), user_id.at_home())),
         }
     }
 
-    pub fn user_for_identity(&self, home_node: &str, home_user: i64) -> Result<Option<i64>> {
+    pub fn user_for_identity(
+        &self,
+        home_node: &str,
+        home_user: HomeUser,
+    ) -> Result<Option<UserId>> {
         if self.node.is_me(home_node) {
             return Ok(self
                 .conn
@@ -345,8 +350,8 @@ impl Repo {
         &self,
         project: ProjectId,
         kind: super::PeerKind,
-    ) -> Result<Vec<(String, i64, String, Access)>> {
-        let rows: Vec<(i64, String, String)> = self.conn.query_all(
+    ) -> Result<Vec<(String, HomeUser, String, Access)>> {
+        let rows: Vec<(UserId, String, String)> = self.conn.query_all(
             "SELECT m.user_id, u.name, m.role FROM project_members m JOIN users u ON u.id = m.user_id
              WHERE m.project_id = ?1 ORDER BY u.id",
             [project],
@@ -370,7 +375,7 @@ impl Repo {
     pub fn set_member_via(
         &mut self,
         project: ProjectId,
-        user_id: i64,
+        user_id: UserId,
         access: Access,
         via_peer: &str,
     ) -> Result<bool> {
@@ -404,7 +409,7 @@ impl Repo {
         Ok(true)
     }
 
-    pub fn members_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(i64, Access)>> {
+    pub fn members_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(UserId, Access)>> {
         Ok(self.conn.query_all(
             "SELECT user_id, role FROM project_members WHERE project_id = ?1 AND via_peer = ?2
              ORDER BY user_id",
@@ -418,7 +423,7 @@ impl Repo {
     pub fn remove_member_via(
         &mut self,
         project: ProjectId,
-        user_id: i64,
+        user_id: UserId,
         via_peer: &str,
     ) -> Result<bool> {
         let carried: bool = self
@@ -478,7 +483,11 @@ impl Repo {
     }
 
     /// `(home node, home user)` of the claims on a project that came from `via_peer`.
-    pub fn claims_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(String, i64)>> {
+    pub fn claims_via(
+        &self,
+        project: ProjectId,
+        via_peer: &str,
+    ) -> Result<Vec<(String, HomeUser)>> {
         Ok(self.conn.query_all(
             "SELECT home_node, home_user FROM project_member_claims
              WHERE project_id = ?1 AND via_peer = ?2 ORDER BY home_node, home_user",
@@ -491,7 +500,7 @@ impl Repo {
         &mut self,
         project: ProjectId,
         home_node: &str,
-        home_user: i64,
+        home_user: HomeUser,
     ) -> Result<()> {
         let home_node = &self.node_name(home_node)?;
         self.conn.execute(
@@ -502,7 +511,7 @@ impl Repo {
     }
 
     /// Turns this person's waiting claims into memberships and forgets them.
-    pub fn apply_claims_for(&mut self, user_id: i64) -> Result<usize> {
+    pub fn apply_claims_for(&mut self, user_id: UserId) -> Result<usize> {
         let (node, user) = self.identity_of(user_id)?;
         let claims: Vec<(ProjectId, String, String)> = self.conn.query_all(
             "SELECT project_id, access, via_peer FROM project_member_claims

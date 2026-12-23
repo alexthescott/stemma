@@ -9,7 +9,7 @@ use crate::ingest::{normalize_relative, windows_problem, IgnoreRules};
 use crate::locks::LockOrRecover;
 use crate::model::Hash;
 use crate::repo::Who;
-use crate::repo::{Access, RepoError};
+use crate::repo::{Access, RepoError, UserId};
 use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -113,7 +113,7 @@ impl Drop for PartGuard {
 
 #[derive(Clone)]
 pub struct Upload {
-    user_id: i64,
+    user_id: UserId,
     project: String,
     line: String,
     rules: IgnoreRules,
@@ -181,7 +181,7 @@ impl Uploads {
     }
 
     /// Takes the upload out of reach of other requests, so a double-click can't save it twice.
-    fn claim(&self, id: &str, user: i64) -> Option<Arc<Upload>> {
+    fn claim(&self, id: &str, user: UserId) -> Option<Arc<Upload>> {
         let mut open = self.lock();
         if open.get(id)?.user_id != user {
             return None;
@@ -207,7 +207,7 @@ fn not_found() -> ApiError {
     ApiError::not_found("no such upload (it may have expired)")
 }
 
-fn skip_ignored(state: &AppState, id: &str, user: i64) -> ApiResult<Json<Value>> {
+fn skip_ignored(state: &AppState, id: &str, user: UserId) -> ApiResult<Json<Value>> {
     with_upload(state, id, user, |u| {
         u.skipped += 1;
         Ok(())
@@ -215,7 +215,12 @@ fn skip_ignored(state: &AppState, id: &str, user: i64) -> ApiResult<Json<Value>>
     Ok(Json(json!({ "skipped": true })))
 }
 
-fn refuse_bad_name(state: &AppState, id: &str, user: i64, msg: String) -> ApiResult<Json<Value>> {
+fn refuse_bad_name(
+    state: &AppState,
+    id: &str,
+    user: UserId,
+    msg: String,
+) -> ApiResult<Json<Value>> {
     let noted = msg.clone();
     with_upload(state, id, user, move |u| {
         if u.problems.len() < MAX_PROBLEMS {
@@ -229,7 +234,7 @@ fn refuse_bad_name(state: &AppState, id: &str, user: i64, msg: String) -> ApiRes
 fn with_upload<T>(
     state: &AppState,
     id: &str,
-    user: i64,
+    user: UserId,
     f: impl FnOnce(&mut Upload) -> ApiResult<T>,
 ) -> ApiResult<T> {
     let mut map = state.0.uploads.lock();
@@ -268,7 +273,7 @@ fn classify(rules: &IgnoreRules, raw: &str) -> Verdict {
     Verdict::Keep(norm)
 }
 
-fn snapshot_of(state: &AppState, id: &str, user: i64) -> ApiResult<Upload> {
+fn snapshot_of(state: &AppState, id: &str, user: UserId) -> ApiResult<Upload> {
     with_upload(state, id, user, |u| Ok(u.clone()))
 }
 

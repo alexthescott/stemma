@@ -6,6 +6,7 @@ use super::session::Session;
 use super::AppState;
 use crate::model::Hash;
 use crate::repo::CommitInfo;
+use crate::repo::UserId;
 use crate::repo::Who;
 use crate::repo::{
     apply_edits, describe_edits, Access, EditOp, Repo, RepoError, Role, StoredFile, MAX_EDIT_OPS,
@@ -152,7 +153,7 @@ fn text_bytes(ops: &[OpBody]) -> ApiResult<u64> {
 
 struct Save {
     project: String,
-    uid: i64,
+    uid: UserId,
     role: Role,
     line: String,
     create_from: Option<String>,

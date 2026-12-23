@@ -1,6 +1,7 @@
 use super::*;
 use crate::repo::testkit::by;
 use crate::repo::testkit::manifest;
+use crate::repo::UserId;
 use crate::repo::{DataDir, Role, MAIN_LINE};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,13 +20,13 @@ fn node(start: u64) -> (TempDir, Repo, Arc<AtomicU64>) {
     (dir, repo, clock)
 }
 
-fn user(r: &mut Repo, name: &str) -> i64 {
+fn user(r: &mut Repo, name: &str) -> UserId {
     r.create_user_with_role(name, "$argon2id$x", Role::Member)
         .unwrap()
 }
 
 fn label_of(r: &Repo, p: ProjectId, h: &Hash) -> Option<String> {
-    r.file_meta_view(p, 0)
+    r.file_meta_view(p, UserId::for_test(0))
         .unwrap()
         .labels
         .into_iter()
@@ -34,7 +35,7 @@ fn label_of(r: &Repo, p: ProjectId, h: &Hash) -> Option<String> {
 }
 
 fn note_texts(r: &Repo, p: ProjectId) -> Vec<String> {
-    r.file_meta_view(p, 0)
+    r.file_meta_view(p, UserId::for_test(0))
         .unwrap()
         .notes
         .into_iter()
@@ -120,7 +121,7 @@ fn notes_are_append_only_and_deletes_are_tombstones() {
         .iter()
         .all(|(_, mine)| *mine));
     assert!(r
-        .file_meta_view(p, alex + 1)
+        .file_meta_view(p, UserId::for_test(0))
         .unwrap()
         .notes
         .iter()
@@ -410,10 +411,10 @@ fn deleting_a_comment_takes_its_replies_and_the_tombstones_win_everywhere() {
     let gone = a.file_meta_export(pa).unwrap();
     assert!(gone.notes.iter().all(|n| n.deleted));
     b.file_meta_merge(pb, &gone).unwrap();
-    assert_empty!(b.file_meta_view(pb, 0).unwrap().notes);
+    assert_empty!(b.file_meta_view(pb, UserId::for_test(0)).unwrap().notes);
     // The old export, with both alive, can't bring them back.
     b.file_meta_merge(pb, &set).unwrap();
-    assert_empty!(b.file_meta_view(pb, 0).unwrap().notes);
+    assert_empty!(b.file_meta_view(pb, UserId::for_test(0)).unwrap().notes);
 }
 
 #[test]

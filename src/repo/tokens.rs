@@ -1,7 +1,7 @@
 //! API tokens: per-device credentials for programs. Only the BLAKE3 hash is stored. A token acts as
 //! its user until it expires, is revoked, or its user is removed or changes their password.
 
-use super::{Repo, RepoError, Result, Role};
+use super::{Repo, RepoError, Result, Role, UserId};
 use crate::db::{from_sql_int, to_sql_int, QueryAll};
 use rusqlite::{params, OptionalExtension};
 
@@ -23,7 +23,7 @@ pub struct TokenInfo {
 #[derive(Debug, Clone)]
 pub struct TokenOwner {
     pub token_id: i64,
-    pub user_id: i64,
+    pub user_id: UserId,
     pub user: String,
     pub role: Role,
 }
@@ -41,7 +41,7 @@ impl Repo {
     /// Stores a new token's hash. Returns its id.
     pub fn create_api_token(
         &mut self,
-        user_id: i64,
+        user_id: UserId,
         token_hash: &str,
         name: &str,
         expires_at: u64,
@@ -125,7 +125,7 @@ impl Repo {
     }
 
     /// A user's tokens, newest first. Never includes the secret (it is not stored).
-    pub fn list_api_tokens(&self, user_id: i64) -> Result<Vec<TokenInfo>> {
+    pub fn list_api_tokens(&self, user_id: UserId) -> Result<Vec<TokenInfo>> {
         Ok(self.conn.query_all(
             "SELECT id, name, created_at, last_used, expires_at FROM api_tokens
              WHERE user_id = ?1 ORDER BY created_at DESC, id DESC",
@@ -144,7 +144,7 @@ impl Repo {
 
     /// Revokes one of `user_id`'s own tokens. False if there was no such token (or it isn't
     /// theirs).
-    pub fn revoke_api_token(&mut self, user_id: i64, id: i64) -> Result<bool> {
+    pub fn revoke_api_token(&mut self, user_id: UserId, id: i64) -> Result<bool> {
         let n = self.conn.execute(
             "DELETE FROM api_tokens WHERE id = ?1 AND user_id = ?2",
             params![id, user_id],

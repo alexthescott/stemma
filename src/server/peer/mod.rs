@@ -5,6 +5,7 @@ use super::error::{ApiError, ApiResult};
 use super::session::ClientIp;
 use super::AppState;
 use crate::client::now_secs as now;
+use crate::identity::signin::HomeUser;
 use crate::identity::{
     self, IdentityError, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_SIG_PQ, HDR_TS,
     PAIRING_AUDIENCE,
@@ -456,7 +457,7 @@ struct AddressesBody {
 #[derive(Deserialize)]
 struct SignoutBody {
     /// The account's id on the calling node.
-    user: i64,
+    user: HomeUser,
 }
 
 /// Ends that account's sessions here. The account is found by the caller's key, so a node signs out

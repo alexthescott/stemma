@@ -1,7 +1,7 @@
 //! Per-user interface preferences, on this node only. A stored value that is no longer valid reads
 //! as the default. Why and how colors are checked: docs/decisions/2026-11-30-repo-ui-prefs.md.
 
-use super::{Repo, RepoError};
+use super::{Repo, RepoError, UserId};
 use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeMap;
 
@@ -320,7 +320,7 @@ pub fn normalize_accent(accent: &str) -> Result<String> {
 
 impl Repo {
     /// Anything missing or no longer valid reads as the default.
-    pub fn prefs(&self, user_id: i64) -> Result<Prefs> {
+    pub fn prefs(&self, user_id: UserId) -> Result<Prefs> {
         let get = |key: &str| -> Result<Option<String>> {
             Ok(self
                 .conn
@@ -358,7 +358,7 @@ impl Repo {
     /// Stores whichever of the two are given; nothing if either is bad.
     pub fn set_prefs(
         &mut self,
-        user_id: i64,
+        user_id: UserId,
         accent: Option<&str>,
         theme: Option<&str>,
     ) -> Result<Prefs> {
@@ -385,7 +385,7 @@ impl Repo {
     /// Nothing is stored if any is refused.
     pub fn set_ui_prefs(
         &mut self,
-        user_id: i64,
+        user_id: UserId,
         values: &BTreeMap<String, String>,
     ) -> Result<Prefs> {
         for (name, value) in values {
