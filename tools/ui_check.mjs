@@ -98,6 +98,7 @@ async function main() {
   const ws = new WebSocket(wsUrl);
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   const page = new Page(ws);
+  await page.track();
   await page.send('Page.enable'); await page.send('Runtime.enable');
   // Keep the page visible and focused. Headless Edge on Windows turns it "hidden" in the middle of a run
   // (the upload dialog is where it showed); a hidden page gets no animation frames and the app closes its

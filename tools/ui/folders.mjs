@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { check, sleep, folder, serve, PASSWORD, BIN, tmp } from './harness.mjs';
+import { check, folder, serve, PASSWORD, BIN, tmp } from './harness.mjs';
 import { phoneFits } from './audit.mjs';
 
 export async function folders(ctx) {
@@ -40,16 +40,16 @@ export async function folders(ctx) {
     await page.eval('location.reload()'); // a dialog from the section before may still be open
     await page.waitFor("document.querySelector('.local-folder-win')", 'the local folder after reloading', 30000);
     await page.click('.chip-sync');
-    await sleep(500);
+    await page.quiet();
     await page.shot('project-local-folder.png');
     await phoneFits(page, 'project with a local folder');
 
     // The project list says what follows what (from the last look, which the first visit starts).
     let seen = false;
     for (let i = 0; i < 12 && !seen; i++) {
-      await page.eval('location.hash = "#/"; location.reload()');
-      await sleep(900);
-      seen = await page.eval("!!document.querySelector('.ls-follow')");
+      await page.go('#/');
+      await page.reload('the project list again', '.project-list');
+      seen = await page.waitFor("document.querySelector('.ls-follow')", 'the followed folder', 1500).catch(() => false);
     }
     check(seen && /night-drive-here/.test(await page.text('.project-list')), 'the project list shows which projects have a folder on this computer');
 
@@ -106,8 +106,8 @@ export async function folders(ctx) {
         return real(u, o).then((r) => { window.__scopeLog.push(r.status + ' ' + what); return r; }, (e) => { window.__scopeLog.push('failed ' + what); throw e; }); }; })()`);
     await page.eval("document.querySelector('#hub-accounts .accounts-win input[value=node]').click()");
     // (waitFor takes an expression, and a promise is always truthy: ask and wait for each answer instead.)
-    const scopeIs = (s) => page.eval(`fetch('/api/local/overview').then((r) => r.json()).then((o) => o.remotes[0]?.scope === '${s}')`);
-    const until = async (s) => { for (let i = 0; i < 100; i++) { if (await scopeIs(s)) return true; await sleep(150); } return false; };
+    const scopeIs = (s) => `fetch('/api/local/overview').then((r) => r.json()).then((o) => o.remotes[0]?.scope === '${s}')`;
+    const until = (s) => page.waitFor(scopeIs(s), 'the choice kept').catch(() => false);
     await until('node');
     const kept = await page.eval("fetch('/api/local/overview').then((r) => r.json()).then((o) => JSON.stringify(o.remotes.map((r) => [r.server, r.scope])))");
     const asked = await page.eval("(window.__scopeLog || []).filter((l) => !/overview|activity/.test(l)).join(' ; ')");
@@ -127,7 +127,7 @@ export async function folders(ctx) {
     try {
       await page.eval('location.hash = "#/p/Night%20Drive"; location.reload()');
       await page.waitFor("document.querySelector('.copies-slot') && document.body.innerText.includes('song.wav')", 'the project page from another device', 30000);
-      await sleep(1200);
+      await page.quiet(); // the checks below are that nothing about folders appears
       check(await page.eval("fetch('/api/instance').then((r) => r.json()).then((i) => i.kind === 'remote' && !i.local_folders)"), 'through a proxy the page knows it is remote');
       check(await page.eval("!document.querySelector('.local-folder-win')"), 'from another device the project page offers no local folder');
       check(await page.eval("fetch('/api/local/overview?peek=1').then((r) => r.status)") === 403, 'from another device the host\'s folders are refused by the server too');
@@ -137,8 +137,7 @@ export async function folders(ctx) {
       // An admin there is an admin for reading only: the node's accounts, nodes and storage change at its computer.
       check(await page.eval("!document.querySelector('.admin-mode-btn') && ![...document.querySelectorAll('.topbar nav a')].some((a) => a.textContent === 'people')"), 'from another device there is no admin-mode button and no people link');
       await page.go('#/users');
-      await sleep(300);
-      check(await page.eval('location.hash') === '#/', 'from another device the people page sends you back to the projects');
+      await page.becomes("location.hash === '#/'", 'from another device the people page sends you back to the projects');
       await page.go('#/sync/nodes');
       await page.waitFor("document.querySelector('.setup-elsewhere')", 'the setup screen from another device', 30000);
       check(await page.eval("!document.querySelector('.node-win, .peer-win, .join-form')"), 'from another device the setup screen offers no node linking');
@@ -146,16 +145,14 @@ export async function folders(ctx) {
       await page.waitFor("document.querySelector('.storage-elsewhere')", 'storage from another device', 30000);
       check(await page.eval("!document.querySelector('.limit-form, .cache-win')"), 'from another device storage offers no limit or preview-cache controls');
       await page.go('#/folders/setup');
-      await sleep(300);
-      check(await page.eval('location.hash') === '#/sync', 'from another device the folders screens send you back to sync');
+      await page.becomes("location.hash === '#/sync'", 'from another device the folders screens send you back to sync');
       await page.go('#/');
       await page.waitFor("document.querySelector('.project-list')", 'the project list from another device', 30000);
-      await sleep(500);
+      await page.quiet(); // and here, that the folder marks never come
       check(await page.eval("!document.querySelector('.ls-follow')"), 'from another device the project list claims no folders "on this computer"');
     } finally {
       await page.send('Network.setExtraHTTPHeaders', { headers: {} });
-      await page.eval('location.reload()');
-      await sleep(800);
+      await page.reload('the app from this computer again');
     }
     await page.go('#/');
   }

@@ -18,7 +18,7 @@ export async function leftbehind(ctx) {
   await page.eval("location.hash = '#/settings'");
   await page.waitFor("location.hash.startsWith('#/settings') && !document.body.hasAttribute('aria-busy') && document.querySelector('.settings-msg, .settings')", 'the settings page');
   await page.eval('window.__release()');
-  await sleep(700);
+  await sleep(700); // the check is that nothing starts, so there is nothing to wait for
   check(await page.eval('window.__watched') === 0, 'a project page left while loading starts no waveform loading once its files arrive');
   check(await page.eval("location.hash.startsWith('#/settings') && !document.body.innerText.includes('song.wav')"), 'the page that took its place stays');
   // The same page, stayed on: the watch does start, so the check above can fail.

@@ -129,7 +129,38 @@ export class Page {
     await this.send('Page.reload', { ignoreCache: false });
     await this.waitFor("!window.__old && document.readyState === 'complete' && document.querySelector('.topbar')", what);
   }
-  async go(hash) { await this.eval(`location.hash = ${JSON.stringify(hash)}`); await sleep(150); }
+  /** Changes the route and waits until the app has drawn it. `settle: false` returns as soon as the
+   *  app has started, for a check about the page while it loads. */
+  async go(hash, { settle = true } = {}) {
+    await this.eval(`new Promise((done) => { const before = location.href; addEventListener('hashchange', () => done(), { once: true }); location.hash = ${JSON.stringify(hash)}; if (location.href === before) done(); })`);
+    if (settle) { await this.settled(); await this.frames(); }
+  }
+  /** Until the browser has drawn what was just changed, and run the resize and scroll events that
+   *  came with it. A tab in the background draws nothing, hence the time limit. */
+  frames() { return this.eval('new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 500); })'); }
+  /** Counts the page's requests in flight, for quiet(). Called once, before the first navigation. */
+  async track() {
+    await this.send('Page.enable');
+    await this.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { window.__inflight = 0; const real = window.fetch; window.fetch = (...a) => { window.__inflight++; return real(...a).finally(() => { window.__inflight--; }); }; })()` });
+  }
+  /** Until the page asks the node for nothing more and has drawn the answers. */
+  async quiet() {
+    for (let i = 0; i < 2; i++) {
+      await this.waitFor("!window.__inflight && !document.body.hasAttribute('aria-busy')", 'the page to stop asking the node', 30000);
+      await this.frames();
+    }
+  }
+  /** A check of something that is about to be true: waits for it, and fails the check if it never is. */
+  async becomes(expr, what, ms = 5000) {
+    const ok = await this.waitFor(expr, '', ms).catch(() => false);
+    check(ok, typeof what === 'function' ? await what() : what);
+  }
+  /** Reloads and waits for the new document: the old one still answers while the load runs. */
+  async reload(what, ready = '.topbar') {
+    await this.eval('window.__old = true');
+    await this.send('Page.reload', { ignoreCache: false });
+    await this.waitFor(`!window.__old && document.readyState === 'complete' && document.querySelector(${JSON.stringify(ready)})`, what);
+  }
   /** Waits until the page being built is swapped in: until then the old one is still on screen. */
   async settled() { await this.waitFor("!document.body.hasAttribute('aria-busy')", 'the page to finish loading', 30000); }
   async click(selector, text) {
@@ -147,13 +178,12 @@ export class Page {
   }
   async theme(t) {
     await this.eval(`(async () => { const csrf = (await fetch('/api/me').then((r) => r.json())).csrf; await fetch('/api/me/prefs', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify({ theme: ${JSON.stringify(t)} }) }); })()`);
-    await this.eval('location.reload()');
-    await sleep(800);
-    await this.waitFor("document.querySelector('.topbar')", 'page after changing theme');
+    await this.reload('page after changing theme');
   }
   async size(w, h, mobile = false) {
     this.width = w;
     await this.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile });
+    await this.frames();
   }
   /** How far the page runs past the width it was given, and what does. Not measured with innerWidth:
    *  a phone browser zooms out to fit a page that is too wide, and innerWidth grows with it. */
@@ -170,6 +200,8 @@ export class Page {
       { name: 'pointer', value: v.touch ? 'coarse' : 'fine' }, { name: 'any-pointer', value: v.touch ? 'coarse' : 'fine' },
       { name: 'hover', value: v.touch ? 'none' : 'hover' }, { name: 'any-hover', value: v.touch ? 'none' : 'hover' },
     ] });
+    // The resize closes open menus: it has to have happened before the caller opens one.
+    await this.frames();
   }
   /** Back to the desktop size every scenario starts from. */
   restore() { return this.device('desktop'); }

@@ -1,5 +1,5 @@
 // A public share link: turned on by an owner, opened by someone with no account, ended by revoking.
-import { check, mod, sleep } from './harness.mjs';
+import { check, mod } from './harness.mjs';
 
 export async function sharelinks(ctx) {
   const { page, aUrl } = ctx;
@@ -44,8 +44,7 @@ export async function sharelinks(ctx) {
   await page.waitFor("document.querySelector('.error')?.textContent.includes('not valid')", 'a refusal after revoking');
   check(!(await page.eval("!!document.querySelector('audio')")), 'a revoked link refuses the right password');
 
+  // A link page to the app is a full load by itself, and only the app has a top bar.
   await page.send('Page.navigate', { url: `${aUrl}/#/` });
-  await sleep(300);
-  await page.send('Page.reload', { ignoreCache: false });
   await page.waitFor("document.querySelector('.topbar')", 'the app after the share scenario');
 }

@@ -1,6 +1,6 @@
 // The screens and dialogs the layout sweep does not open, at every phone width, with the names people
 // really use: long ones. Same rules as the sweep (audit.mjs): nothing leaves the screen or its frame.
-import { PASSWORD, PHONES, check, cli, folder, fullHistory, mod, noise, sleep } from './harness.mjs';
+import { PASSWORD, PHONES, check, cli, folder, fullHistory, mod, noise } from './harness.mjs';
 import { phoneFits } from './audit.mjs';
 import { memberPage } from './messydrop.mjs';
 
@@ -23,20 +23,20 @@ export async function phone(ctx) {
   cli(A, ['project', 'share', LONG, 'a-collaborator-with-a-long-name', '--access', 'viewer']);
 
   const fits = (label) => phoneFits(page, label);
-  const goto = async (hash, ready, what) => { await page.go(hash); await page.settled(); await page.waitFor(`document.querySelector(${JSON.stringify(ready)})`, what); await sleep(300); };
+  const goto = async (hash, ready, what) => { await page.go(hash); await page.waitFor(`document.querySelector(${JSON.stringify(ready)})`, what); await page.quiet(); };
   /** Opens a dialog, checks it, closes it. */
   const dialog = async (label, open, ready = 'dialog[open]') => {
     await open();
     await page.waitFor(`document.querySelector(${JSON.stringify(ready)})`, label);
-    await sleep(400);
+    await page.quiet();
     await fits(label);
     await page.eval("document.querySelectorAll('dialog[open]').forEach((d) => d.close())");
-    await sleep(100);
+    await page.waitFor("!document.querySelector('dialog[open]')", `${label} closed`);
   };
   /** A menu closes when the window changes size, so it is opened again at each one. */
   const menu = async (label, open) => {
     for (const size of PHONES) {
-      await page.device(size); await sleep(200);
+      await page.device(size);
       await page.eval(open);
       await page.waitFor("document.querySelector('.ctx-menu')", label);
       await phoneFits(page, label, [size]);
@@ -89,7 +89,7 @@ export async function phone(ctx) {
   await goto(`${P}?path=${encodeURIComponent(SONG)}`, '.viewer', 'the long-named song');
   await fits('long-named song');
   await goto(P + '?line=' + encodeURIComponent(take), '.desktop .item', 'the other line');
-  await fullHistory(page); await sleep(300);
+  await fullHistory(page); await page.quiet();
   await fits('history of a long-named line');
 
   // ---- people, sync setup, account dialogs ----
@@ -107,14 +107,14 @@ export async function phone(ctx) {
   try {
     await visitor.page.go('#/'); await visitor.page.settled();
     await phoneFits(visitor.page, 'project list as a member');
-    await visitor.page.go(P); await visitor.page.settled(); await sleep(300);
+    await visitor.page.go(P); await visitor.page.quiet();
     await phoneFits(visitor.page, 'project as a viewer');
     await visitor.page.send('Network.clearBrowserCookies');
-    await visitor.page.eval("location.hash = '#/login'; location.reload()"); await sleep(600);
+    await visitor.page.eval("location.hash = '#/login'; location.reload()");
     await visitor.page.waitFor("document.querySelector('input[name=name]')", 'the sign-in page');
     await phoneFits(visitor.page, 'sign in');
     const fresh = cli(A, ['user', 'add', 'another-friend', '--base-url', aUrl]).match(/#\/invite\/\S+/)[0];
-    await visitor.page.go(fresh); await visitor.page.waitFor("document.querySelector('input[type=password]')", 'the invite page'); await sleep(200);
+    await visitor.page.go(fresh); await visitor.page.waitFor("document.querySelector('input[type=password]')", 'the invite page'); await visitor.page.quiet();
     await phoneFits(visitor.page, 'invite');
   } finally { await visitor.close(); }
 

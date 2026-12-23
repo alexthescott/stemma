@@ -1,6 +1,6 @@
 // Fixes from the December 2026 code review: navigation races, polling, the passkey form, reading a
 // text preview, and making a line without reloading the app.
-import { check, sleep, mod } from './harness.mjs';
+import { check, mod } from './harness.mjs';
 
 export async function reviewfixes(ctx) {
   const { page } = ctx;
@@ -72,7 +72,7 @@ export async function reviewfixes(ctx) {
   await page.waitFor("document.querySelector('dialog[open] input')", 'the new line form');
   await page.eval("(() => { const d = document.querySelector('dialog[open]'); d.querySelector('input').value = 'review-fork'; d.querySelector('form').requestSubmit(); })()");
   await page.waitFor("decodeURIComponent(location.hash).includes('review-fork')", 'the new line', 10000);
-  await sleep(600);
+  await page.quiet();
   check(await page.eval('window.__sameApp === 1'), 'making a line does not reload the app');
   await page.go(start);
   await page.settled();

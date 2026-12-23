@@ -1,5 +1,5 @@
 // Converting a sound file from the right-click menu: progress, download, add to the project, save.
-import { check, cli, folder, sleep } from './harness.mjs';
+import { check, cli, folder } from './harness.mjs';
 import { phoneFits } from './audit.mjs';
 
 /** One second of a 16-bit 44.1 kHz mono sine as an AIFF (big-endian; the rate is an 80-bit float). */
@@ -53,7 +53,6 @@ export async function convert(ctx) {
 
   await page.click('.pending-bar button', 'save version');
   await page.waitFor("!document.querySelector('.pending-bar')", 'the save to finish');
-  await sleep(200);
   const tree = await page.eval("fetch('/api/projects/Convert%20Test/tree?ref=main').then((r) => r.json()).then((t) => t.entries.map((e) => e.path))");
   check(tree.includes('take.wav') && tree.includes('take.aif'), `the saved version holds both files (${tree.join(', ')})`);
 }

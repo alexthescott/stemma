@@ -1,7 +1,7 @@
 // What a careless or unlucky person does: a name the address bar cannot hold, a link a chat app cut
 // short, a branch with a long name, a typed address with a stray `%`. Each of these once ended on a
 // blank page, a project that could not be opened, or a page that ran off the side.
-import { check, sleep, fullHistory } from './harness.mjs';
+import { check, fullHistory } from './harness.mjs';
 
 export async function messyuser(ctx) {
   const { page, aUrl } = ctx;
@@ -29,18 +29,19 @@ export async function messyuser(ctx) {
   // A hand-typed address with a lone `%` is a name with a `%` in it: the app answers "not found" inside
   // its own page, with its navigation, instead of "URI malformed" on a bare page.
   for (const bad of ['#/p/100%', '#/p/%E0%A4%A', '#/invite/50%']) {
-    await page.go(bad); await sleep(900);
+    await page.go(bad);
+    await page.quiet();
     check(await page.eval("!!document.querySelector('.topbar, form, main') || document.body.innerText.trim().length > 0")
       && !/URI malformed/.test(await page.text()), `${bad} does not end on a "URI malformed" page`);
   }
   check(!!(await page.eval("document.querySelector('.topbar')")) || /invalid or has expired/.test(await page.text()), 'the last bad address still leaves a way on');
-  await page.go('#/p/100%'); await sleep(700);
-  check(await page.eval("!!document.querySelector('.topbar')") && /not found/.test(await page.text()), 'a project address with a lone % says not found, in the app');
+  await page.go('#/p/100%');
+  await page.becomes("!!document.querySelector('.topbar') && /not found/.test(document.body.innerText)", 'a project address with a lone % says not found, in the app');
 
   // A share link cut short by a chat app has no valid token. The page must still say something.
   for (const path of ['/s/%E0%A4%A', '/s/abc%']) {
     await page.send('Page.navigate', { url: `${aUrl}${path}` });
-    await sleep(1200);
+    await page.waitFor("location.pathname.startsWith('/s/') && document.readyState === 'complete' && document.body.innerText.trim()", 'the link page', 5000).catch(() => {});
     const text = (await page.text()).trim();
     check(text.length > 0, `${path} shows a page, not a blank one`);
     check(!!(await page.eval("document.querySelector('input[type=password]')")) || /link|share/i.test(text), `${path} offers the password form or says the link is wrong`);
@@ -58,7 +59,7 @@ export async function messyuser(ctx) {
     await page.device(dev);
     await page.go(`#/p/${encodeURIComponent('Night Drive')}?line=${encodeURIComponent(long)}`); await page.settled();
     await fullHistory(page);
-    await sleep(400);
+    await page.quiet();
     const [over, who] = await page.overflow();
     check(over <= 0, `a long branch name wraps inside the history at ${dev} size (${over}px past the edge: ${who})`);
   }

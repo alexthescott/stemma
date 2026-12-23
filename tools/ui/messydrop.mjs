@@ -19,6 +19,7 @@ export async function memberPage(aUrl, invite, password = MEMBER_PW) {
   const ws = new WebSocket(`ws://127.0.0.1:${CDP_PORT}/devtools/page/${targetId}`);
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   const page = new Page(ws);
+  await page.track();
   await page.send('Page.enable'); await page.send('Runtime.enable');
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await page.restore();
@@ -38,7 +39,6 @@ async function realDrop(page, file) {
   const at = { x: 400, y: 300 };
   const data = { items: [], files: [file], dragOperationsMask: 1 };
   for (const type of ['dragEnter', 'dragOver', 'drop']) await page.send('Input.dispatchDragEvent', { type, ...at, data });
-  await sleep(900);
 }
 
 const stillTheApp = (page) => page.eval("!!document.querySelector('.topbar') && location.protocol.startsWith('http')");
@@ -64,6 +64,7 @@ export async function messydrop(ctx) {
       const [over, drop] = await page.eval(claimed);
       check(over && drop, `a file dropped on ${where} is caught, not opened by the browser in place of the app (dragover ${over}, drop ${drop})`);
       await realDrop(page, song);
+      await sleep(900); // the check is that nothing opens
       check(await stillTheApp(page) && !(await page.eval("!!document.querySelector('dialog[open]')")), `nothing opens for a drop on ${where}`);
     }
 
@@ -74,11 +75,11 @@ export async function messydrop(ctx) {
     await page.waitFor("document.querySelector('dialog[open] h2')?.textContent === 'upload a new version'", 'the upload dialog for this project');
     const second = join(dropped, 'take 4.wav'); writeFileSync(second, Buffer.alloc(2048, 9));
     for (const type of ['dragEnter', 'dragOver', 'drop']) await page.send('Input.dispatchDragEvent', { type, x: 4, y: 4, data: { items: [], files: [second], dragOperationsMask: 1 } });
-    await sleep(900);
+    await sleep(900); // the check is that nothing more opens
     const open = await page.eval("document.querySelectorAll('dialog[open]').length");
     check(open === 1, `a second drop beside the open upload dialog opens no second one (${open} open)`);
     await page.eval("document.querySelectorAll('dialog[open]').forEach((d) => d.close())");
-    await sleep(300);
+    await page.waitFor("!document.querySelector('dialog[open]')", 'the upload dialog closed');
 
     // Paths straight to the upload API, as a careless client or a hand-made request would send them.
     const csrf = await page.eval("fetch('/api/me').then((r) => r.json()).then((j) => j.csrf)");

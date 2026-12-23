@@ -1,5 +1,5 @@
 // Both themes, phone width, uncaught errors.
-import { check, sleep } from './harness.mjs';
+import { check } from './harness.mjs';
 
 export async function themes(ctx) {
   const { page, errors } = ctx;
@@ -7,7 +7,7 @@ export async function themes(ctx) {
   console.log('Themes and phone width');
   await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel, .peer-win .remote .muted')", 'nodes again');
-  await sleep(500);
+  await page.quiet();
   await page.theme('light');
   await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel, .peer-win .remote .muted')", 'nodes in light');
@@ -18,7 +18,7 @@ export async function themes(ctx) {
   for (const route of ['#/settings/storage', '#/sync/nodes']) {
     await page.go(route);
     await page.waitFor("document.querySelector('.win')", 'page');
-    await sleep(500);
+    await page.quiet();
     check((await page.overflow())[0] <= 1, `${route} fits a phone with no horizontal scroll`);
   }
   await page.shot('nodes-phone.png', { full: false });

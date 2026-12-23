@@ -1,5 +1,5 @@
 // The node goes away: the offline screen, a kept page behind it, and signing out empties what was kept.
-import { check, dataKeys, sleep } from './harness.mjs';
+import { check, dataKeys } from './harness.mjs';
 
 export async function nodegone(ctx) {
   const { page, nodeA } = ctx;
@@ -9,8 +9,9 @@ export async function nodegone(ctx) {
   await page.waitFor("performance.getEntriesByType('resource').some((r) => r.name.includes('/v/'))", 'the assets of the reloaded page');
   const fetched = await page.eval("performance.getEntriesByType('resource').filter((r) => r.name.includes('/v/') && r.transferSize > 0).map((r) => r.name)");
   check(fetched.length === 0, `a reload asks the node for no versioned assets (asked for: ${fetched.slice(0, 3).join(', ')})`);
-  await nodeA.kill();
-  await sleep(500);
+  const gone = new Promise((done) => nodeA.once('exit', done));
+  nodeA.kill();
+  await gone;
   await page.send('Page.reload', { ignoreCache: false });
   // The waiting is the check: the page is built twice (kept copy, then the failed refresh), so the
   // banner can be swapped out between a wait and a separate look at it.

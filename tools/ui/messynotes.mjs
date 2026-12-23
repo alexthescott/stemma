@@ -1,6 +1,6 @@
 // Comments, file names and public links as a careless or unlucky person leaves them: a comment
 // pasted as one long word, a file name longer than a phone is wide, a link's days typed by hand.
-import { check, cli, folder, sleep } from './harness.mjs';
+import { check, cli, folder } from './harness.mjs';
 import { memberPage } from './messydrop.mjs';
 
 /** 40 s of 8 kHz 8-bit silence, named .mp3 so the node keeps the original (browsers sniff the bytes). */
@@ -35,13 +35,15 @@ export async function messynotes(ctx) {
   for (const dev of ['phone', 'desktop']) {
     await page.device(dev);
     for (const path of ['take.mp3', longName]) {
-      await page.go(`#/p/${encodeURIComponent(project)}?path=${encodeURIComponent(path)}`); await page.settled();
-      await sleep(600);
+      await page.go(`#/p/${encodeURIComponent(project)}?path=${encodeURIComponent(path)}`); 
+      await page.waitFor(path === 'take.mp3' ? "document.querySelector('.viewer') && document.querySelector('.comment')" : "document.querySelector('.viewer')", 'the track and its comments');
+      await page.quiet();
       const [over, who] = await page.overflow();
       check(over <= 0, `${path === longName ? 'a long file name' : 'long comments'} stay inside the screen at ${dev} size (${over}px past the edge: ${who})`);
     }
-    await page.go(`#/p/${encodeURIComponent(project)}`); await page.settled();
-    await sleep(400);
+    await page.go(`#/p/${encodeURIComponent(project)}`); 
+    await page.waitFor("document.querySelector('.desktop .item')", 'the file list');
+    await page.quiet();
     const [over, who] = await page.overflow();
     check(over <= 0, `the file list with a long name stays inside the screen at ${dev} size (${over}px past the edge: ${who})`);
   }
@@ -57,7 +59,7 @@ export async function messynotes(ctx) {
   await page.waitFor("document.querySelector('input[type=password]')", 'the link page');
   await page.eval("(() => { document.querySelector('input[type=password]').value = 'listen closely'; document.querySelector('form').requestSubmit(); })()");
   await page.waitFor("document.querySelector('.share-list')", 'the shared file');
-  await sleep(500);
+  await page.frames();
   const [lo, lwho] = await page.overflow();
   check(lo <= 0, `the visitor's page keeps a long file name inside a phone screen (${lo}px past the edge: ${lwho})`);
   // The owner erases the file from history. Its link ends (the old bytes wait for gc, but no link
@@ -85,14 +87,15 @@ export async function messynotes(ctx) {
   try {
     await m.page.go(`#/p/${encodeURIComponent(project)}`); await m.page.settled();
     cli(A, ['project', 'unshare', project, 'leaving']);
-    await m.page.go(`#/p/${encodeURIComponent(project)}?path=take.mp3`); await sleep(1500);
-    check(await m.page.eval("!!document.querySelector('.topbar')") && /not found/.test(await m.page.text()), 'a track in a project the member just lost says not found, inside the app');
-    await m.page.go('#/'); await sleep(1200);
+    await m.page.go(`#/p/${encodeURIComponent(project)}?path=take.mp3`);
+    await m.page.becomes("!!document.querySelector('.topbar') && /not found/.test(document.body.innerText)", 'a track in a project the member just lost says not found, inside the app');
+    await m.page.go('#/');
+    await m.page.waitFor("document.querySelector('.project-list, main h1')", 'their list');
     check(!(await m.page.text()).includes(project), 'the project is gone from their list');
     cli(A, ['project', 'share', project, 'leaving', '--access', 'viewer']);
     await m.page.go(`#/p/${encodeURIComponent(project)}?path=take.mp3`); await m.page.settled();
     cli(A, ['user', 'remove', 'leaving']);
-    await m.page.go(`#/p/${encodeURIComponent(project)}`); await sleep(1500);
-    check(await m.page.eval("location.hash") === '#/login', 'a removed account lands on the sign-in page');
+    await m.page.go(`#/p/${encodeURIComponent(project)}`);
+    await m.page.becomes("location.hash === '#/login'", 'a removed account lands on the sign-in page');
   } finally { await m.close(); }
 }

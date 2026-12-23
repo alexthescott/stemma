@@ -26,7 +26,7 @@ async function open(page, [route, ready, label, then], where) {
   await page.go(route);
   try { await page.waitFor(`document.querySelector(${JSON.stringify(ready)})`, label); await page.settled(); if (then) await then(page); }
   catch (e) { check(false, `${label} opens ${where}: ${String(e.message).split('\n')[0]}`); return false; }
-  await sleep(250);
+  await page.quiet();
   return true;
 }
 
@@ -35,11 +35,11 @@ async function gestures(page) {
   await open(page, ROUTES[1], 'for touch');
   const at = await page.eval("(() => { const el = document.querySelector('.desktop .item[data-path=\"stems\"]'); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
   const touch = (type, pts) => page.send('Input.dispatchTouchEvent', { type, touchPoints: pts });
-  await touch('touchStart', [at]); await sleep(800); await touch('touchEnd', []);
+  await touch('touchStart', [at]); await sleep(800); await touch('touchEnd', []); // the length of a long press
   await page.waitFor("[...document.querySelectorAll('.ctx-item')].some((e) => e.checkVisibility())", 'the menu after a long press', 3000).catch(() => {});
   check(await page.eval("[...document.querySelectorAll('.ctx-item')].some((e) => e.checkVisibility())"), 'a long press on a file opens its menu, and lifting the finger chooses nothing from it');
-  await page.eval("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))"); await sleep(200);
-  check(await page.eval("![...document.querySelectorAll('.ctx-item')].some((e) => e.checkVisibility())"), 'Escape closes the menu a long press opened');
+  await page.eval("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await page.becomes("![...document.querySelectorAll('.ctx-item')].some((e) => e.checkVisibility())", 'Escape closes the menu a long press opened');
   // The tap's end goes without waiting for the browser to take its start. Headless Edge on Windows
   // sometimes draws a frame a second, and touch input waits for a frame: awaiting the start held the
   // finger down for a second, past the long press, so the menu opened and took the tap.

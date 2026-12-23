@@ -1,7 +1,7 @@
 // What a page must not do at a given size: run off the side or out of its frame, hide a control under
 // another, or (on touch sizes) have a control too small to tap. layout.mjs runs it on the main pages;
 // phoneFits() runs it on whatever a scenario has on screen.
-import { args, PHONES, check, sleep } from './harness.mjs';
+import { args, PHONES, check } from './harness.mjs';
 
 /** Controls whose size is set by the text they sit in or by a gesture they belong to, not by a
  *  tap: Apple's guideline is about buttons, and WCAG 2.5.8 exempts links inside a sentence. Each
@@ -140,7 +140,7 @@ export async function audit(page, touch, insets) {
   const top = await page.eval(AUDIT(page.width, touch, TARGET_EXEMPT, insets));
   if (await page.eval("!!document.querySelector('.ctx-menu')")) return top; // scrolling would close the menu
   const scroll = (y) => page.eval(`[document.documentElement, ...document.querySelectorAll('dialog[open]')].forEach((e) => { e.scrollTop = ${y}; })`);
-  await scroll(1e6); await sleep(150);
+  await scroll(1e6); await page.frames();
   const end = (await page.eval(AUDIT(page.width, touch, TARGET_EXEMPT, insets))).filter((p) => !top.includes(p));
   await scroll(0);
   return [...top, ...end.map((p) => `(scrolled down) ${p}`)];
@@ -155,7 +155,6 @@ const lookDir = args.includes('--look') ? args[args.indexOf('--look') + 1] : nul
 export async function phoneFits(page, label, widths = PHONES) {
   for (const size of widths) {
     await page.device(size);
-    await sleep(200);
     const open = await page.eval("!!document.querySelector('.ctx-menu')");
     const problems = await audit(page, true);
     if (open && !await page.eval("!!document.querySelector('.ctx-menu')")) problems.push('the menu closed before it was checked');

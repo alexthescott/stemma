@@ -1,5 +1,5 @@
 // The sync overview, the merge flow, uploads that go wrong, deleting a line.
-import { check, sleep, keep, fullHistory } from './harness.mjs';
+import { check, keep, fullHistory } from './harness.mjs';
 
 export async function lines(ctx) {
   const { page, A } = ctx;
@@ -193,7 +193,7 @@ export async function lines(ctx) {
   await page.click('dialog.merge-flow button', 'close');
   // After the undo, take-2 is contained in the kept result, so it counts as merged and can be tidied.
   await page.waitFor("!document.querySelector('dialog.merge-flow')", 'the merge dialog closing');
-  await sleep(500); // closing sends the page to the merged line; let that settle before going elsewhere
+  await page.quiet(); // closing sends the page to the merged line; let that finish before going elsewhere
   await page.go('#/p/Lines%20Test?line=take-2');
   await page.waitFor("document.querySelector('#ph-drawer-line .line-note')", 'the merged note on the line');
   check(/merged into undo-main-/.test(await page.eval("document.querySelector('#ph-drawer-line').textContent")), 'a merged line says where it went, beside the picker');

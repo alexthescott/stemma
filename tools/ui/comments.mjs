@@ -1,6 +1,6 @@
 // Timestamped comments: a comment at 0:30 stays there after a reload, shows as a mark on the
 // waveform, answers to one reply, and a tap on the mark seeks.
-import { check, cli, folder, mod, sleep } from './harness.mjs';
+import { check, cli, folder, mod } from './harness.mjs';
 
 /** 40 s of 8 kHz 8-bit silence, named .mp3 so the node keeps the original (browsers sniff the bytes). */
 function silence(seconds) {
@@ -28,7 +28,7 @@ export async function comments(ctx) {
 
   // Comment at 0:30.
   await page.eval(`${mod('player.js')}.then((p) => { p.audio.currentTime = 30; })`);
-  await sleep(200);
+  await page.waitFor(`${mod('player.js')}.then((p) => !p.audio.seeking && Math.abs(p.audio.currentTime - 30) < 0.5)`, 'the playhead at 0:30');
   await page.click('.comments button', 'comment here');
   check(await page.eval("document.querySelector('.comment-form')?.innerText.includes('at 0:30')"), 'the comment is aimed at the playhead (0:30)');
   await page.eval(`(() => { const f = document.querySelector('.comment-form'); f.querySelector('textarea').value = 'too much low end here'; f.requestSubmit(); })()`);
@@ -51,9 +51,8 @@ export async function comments(ctx) {
   check(true, 'the comment and its mark are still at 0:30 after a reload');
   await page.eval(`${mod('player.js')}.then((p) => { p.audio.currentTime = 2; })`);
   await page.click('.wave-mark');
-  await sleep(300);
-  const at = await page.eval(`${mod('player.js')}.then((p) => p.audio.currentTime)`);
-  check(Math.abs(at - 30) < 0.5, `tapping the mark seeks to the comment (${at})`);
+  const at = () => page.eval(`${mod('player.js')}.then((p) => p.audio.currentTime)`);
+  await page.becomes(`${mod('player.js')}.then((p) => Math.abs(p.audio.currentTime - 30) < 0.5)`, async () => `tapping the mark seeks to the comment (${await at()})`);
 
   // Deleting the comment takes its reply with it.
   await page.click('.comment button[aria-label^="Delete comment"]');
