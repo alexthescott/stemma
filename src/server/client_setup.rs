@@ -127,7 +127,7 @@ fn create_store(
             "this computer already has a store".into(),
         ));
     }
-    let folder = crate::platform::canonicalize(&request.folder)
+    let folder = crate::platform::canonicalize(&crate::platform::typed_path(&request.folder))
         .map_err(|_| invalid("that folder cannot be opened"))?;
     if !folder.is_dir() {
         return Err(invalid("that is not a folder"));

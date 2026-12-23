@@ -251,7 +251,7 @@ impl DataDir {
         if !root.join("meta.db").is_file() {
             return Err(DataDirError::Damaged(root.to_owned(), "meta.db"));
         }
-        let config: StoreConfig = toml::from_str(&fs::read_to_string(&cfg_path)?)
+        let config: StoreConfig = toml::from_str(&read_config(&cfg_path)?)
             .map_err(|e| DataDirError::BadConfig(e.to_string()))?;
         if config.format_version != 1 {
             return Err(DataDirError::BadConfig(format!(
@@ -463,6 +463,19 @@ impl DataDir {
     }
 }
 
+/// A config file a person may have edited. Windows PowerShell's `>` writes UTF-16, which would
+/// otherwise read as "stream did not contain valid UTF-8" with no word about which file.
+fn read_config(path: &Path) -> Result<String, DataDirError> {
+    fs::read_to_string(path).map_err(|e| match e.kind() {
+        io::ErrorKind::InvalidData => DataDirError::BadConfig(format!(
+            "{} is not saved as UTF-8 text (Windows PowerShell's > writes UTF-16). Save it again \
+             as UTF-8.",
+            path.display()
+        )),
+        _ => DataDirError::Io(e),
+    })
+}
+
 /// Resolution order: `--data-dir` flag, then `STEMMA_DATA_DIR`, then `data_dir`
 /// in the user-level config file.
 pub fn resolve_data_dir(
@@ -475,13 +488,13 @@ pub fn resolve_data_dir(
         data_dir: Option<PathBuf>,
     }
     if let Some(p) = flag {
-        return Ok(p);
+        return Ok(crate::platform::typed_path(&p));
     }
     if let Some(p) = env.filter(|s| !s.is_empty()) {
-        return Ok(PathBuf::from(p));
+        return Ok(crate::platform::typed_path(Path::new(&p)));
     }
     if let Some(path) = user_config.filter(|p| p.is_file()) {
-        let cfg: UserConfig = toml::from_str(&fs::read_to_string(path)?)
+        let cfg: UserConfig = toml::from_str(&read_config(path)?)
             .map_err(|e| DataDirError::BadConfig(format!("{}: {e}", path.display())))?;
         if let Some(p) = cfg.data_dir {
             return Ok(p);

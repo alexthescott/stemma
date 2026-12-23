@@ -86,7 +86,7 @@ export async function bringView(root: HTMLElement, project: string, redo: Redraw
       h('label', { for: 'bring-dir' }, 'folder on this computer'),
       h('div', { class: 'ls-row' }, dir,
         h('button', { class: 'button small', type: 'button', onclick: () => pickFolder(dir.value, (chosen) => { dir.value = chosen; panel.run(); }) }, 'choose…')),
-      h('p', { class: 'muted hint' }, 'or paste a path: in Finder, select the folder and press \u2325\u2318C (copy as pathname).'),
+      h('p', { class: 'muted hint' }, pasteHint()),
       h('ul', { class: 'muted ls-explain' },
         h('li', null, 'an empty or new folder: the project’s files are downloaded into it.'),
         h('li', null, 'a folder that already has the files: they are compared first, and matching files are not downloaded again.'),
@@ -95,6 +95,14 @@ export async function bringView(root: HTMLElement, project: string, redo: Redraw
     windowBox('2 · what will happen', panel.el),
     windowBox('3 · bring it in', [h('div', { class: 'ls-row' }, go, h('a', { class: 'button', href: '#/folders' }, 'cancel')), note]));
   await panel.run();
+}
+
+/** The page is on the computer the folder is on, so its own system says how to copy a path. */
+function pasteHint() {
+  const ua = navigator.userAgent;
+  if (/Windows/.test(ua)) return 'or paste a path: in file explorer, right-click the folder ▸ copy as path. the quotes around it are fine.';
+  if (/Mac/.test(ua)) return 'or paste a path: in Finder, select the folder and press \u2325\u2318C (copy as pathname).';
+  return 'or paste the folder’s whole path.';
 }
 
 function connectWindow(err: HTMLElement, redo: Redraw) {

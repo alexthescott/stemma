@@ -181,7 +181,14 @@ impl super::args::ReconcileFlags {
 
 fn status_command(data_dir: Option<PathBuf>, json: bool, remote: bool, cfg: &Path) -> CliResult {
     let env = std::env::var(DATA_DIR_ENV).ok();
-    let data = resolve_data_dir(data_dir, env, user_config_path().as_deref()).ok();
+    let data = match resolve_data_dir(data_dir, env, user_config_path().as_deref()) {
+        Ok(dir) => Some(dir),
+        Err(crate::repo::DataDirError::NoDataDir) => None,
+        Err(e) => {
+            eprintln!("warning: {e}");
+            None
+        }
+    };
     crate::client::status::run(data.as_deref(), json, remote, cfg)
 }
 

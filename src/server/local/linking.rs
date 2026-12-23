@@ -351,12 +351,19 @@ pub(super) fn nearest_existing_dir(path: &Path) -> PathBuf {
         .map_or_else(home_dir, Path::to_path_buf)
 }
 
+fn drives() -> Vec<String> {
+    crate::platform::volumes::mounted()
+        .into_iter()
+        .map(|(_, root)| root.display().to_string())
+        .collect()
+}
+
 /// Folders only, so the person can pick where a project goes. A browser cannot show real paths.
 pub(super) async fn browse(Query(q): Query<BrowseQuery>) -> Result<Json<Value>, ApiError> {
     let v = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let dir = q
-            .path
-            .map_or_else(home_dir, |p| nearest_existing_dir(Path::new(&p)));
+        let dir = q.path.map_or_else(home_dir, |p| {
+            nearest_existing_dir(&crate::platform::typed_path(Path::new(&p)))
+        });
         let dir = crate::platform::canonicalize(&dir)
             .map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
         let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -373,6 +380,8 @@ pub(super) async fn browse(Query(q): Query<BrowseQuery>) -> Result<Json<Value>, 
             "parent": dir.parent().map(|p| p.display().to_string()),
             "home": home_dir().display().to_string(),
             "dirs": names,
+            // On Windows nothing is above `C:\`, so another drive has to be offered by name.
+            "drives": if cfg!(windows) { drives() } else { Vec::new() },
         }))
     })
     .await

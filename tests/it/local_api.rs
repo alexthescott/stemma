@@ -94,6 +94,7 @@ fn enc(s: &str) -> String {
         .replace(' ', "%20")
         .replace('&', "%26")
         .replace('#', "%23")
+        .replace('"', "%22")
 }
 
 struct World {
@@ -1706,4 +1707,50 @@ fn a_removal_on_the_node_still_needs_a_review() {
             .contains("delete 1 file"),
         "{plan}"
     );
+}
+
+/// Explorer's "Copy as path" puts quotes around it; the page once opened the home folder instead,
+/// and could not leave the drive it was on.
+#[cfg(windows)]
+#[test]
+fn a_path_copied_from_explorer_is_understood_and_every_drive_can_be_reached() {
+    let w = world();
+    let base = w.tmp.path().join("My Music");
+    fs::create_dir_all(base.join("Song")).unwrap();
+    let quoted = format!("\"{}\"", base.display());
+    let r =
+        w.ui.get(&format!("/api/local/browse?path={}", enc(&quoted)));
+    assert_eq!(r.json()["dirs"], json!(["Song"]), "{}", r.body);
+    let drives = r.json()["drives"].clone();
+    assert!(
+        drives.as_array().unwrap().contains(&json!("C:\\")),
+        "{drives}"
+    );
+    // `C:` is the drive, not wherever the server happens to run.
+    let r = w.ui.get("/api/local/browse?path=C%3A");
+    assert_eq!(r.json()["path"], "C:\\", "{}", r.body);
+
+    w.connect();
+    let new = format!("\"{}\"", base.join("scotty").display());
+    let dir = w.follow("scotty", Path::new(&new));
+    assert!(!dir.contains('"'), "{dir}");
+    assert_eq!(
+        fs::read(base.join("scotty").join("song.als")).unwrap(),
+        b"v1"
+    );
+}
+
+/// The server's own folder is nowhere a person would look.
+#[test]
+fn a_project_is_never_brought_in_to_a_bare_name() {
+    let w = world();
+    w.connect();
+    let name = format!("stemma-test-{}-{}", std::process::id(), unique());
+    let r = w.ui.post(
+        "/api/local/follow",
+        json!({"server": w.node_url(), "project": "scotty", "dir": name}),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert!(r.body.contains("whole path"), "{}", r.body);
+    assert!(!Path::new(&name).exists());
 }

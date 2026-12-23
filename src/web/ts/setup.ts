@@ -42,7 +42,7 @@ async function hostView(root: HTMLElement) {
   const internalOk = h('input', { type: 'checkbox', id: 's-internal' });
   const internalRow = h('label', { class: 'ls-row', hidden: true, for: 's-internal' }, internalOk,
     'i understand: use this computer’s own disk anyway');
-  const typed = h('input', { type: 'text', id: 's-path', placeholder: 'or type a folder, e.g. /Volumes/MyDrive', autocomplete: 'off' });
+  const typed = h('input', { type: 'text', id: 's-path', placeholder: `or type a folder, e.g. ${/Windows/.test(navigator.userAgent) ? 'D:\\Music' : '/Volumes/MyDrive'}`, autocomplete: 'off' });
   const name = h('input', { type: 'text', id: 's-name', autocomplete: 'username', placeholder: 'your name' });
   const pass = h('input', { type: 'password', id: 's-pass', autocomplete: 'new-password' });
   const again = h('input', { type: 'password', id: 's-again', autocomplete: 'new-password' });

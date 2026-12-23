@@ -874,3 +874,131 @@ fn a_store_moves_to_another_drive_and_a_backup_restores_as_the_same_node() {
         "the backup is left as it was"
     );
 }
+
+/// The drive died and this is the new computer: nothing names a store here yet.
+#[test]
+fn a_backup_restores_on_a_computer_that_has_no_store() {
+    use crate::common::{run, start, text};
+    let (tmp, client, server) = start();
+    drop(server);
+    let at = |name: &str| tmp.path().join(name).to_str().unwrap().to_owned();
+    let (store, backup, restored) = (at("store"), at("backup"), at("restored"));
+    let out = run(
+        &["--data-dir", &store, "backup", "--to", &backup],
+        &client,
+        None,
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let new = tmp.path().join("new-computer");
+    let out = run(
+        &[
+            "restore-store",
+            "--from",
+            &backup,
+            "--to",
+            &restored,
+            "--yes",
+        ],
+        &new,
+        None,
+    );
+    assert!(text(&out).contains("Restored"), "{}", text(&out));
+    let out = run(&["verify"], &new, None);
+    assert!(out.status.success(), "it is the store now: {}", text(&out));
+}
+
+/// PowerShell's `>` writes UTF-16. The message names the file, and `status` does not claim that
+/// nothing is configured.
+#[test]
+fn a_config_saved_as_utf16_is_named() {
+    use crate::common::{run, text};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in "data_dir = 'x'".encode_utf16() {
+        bytes.extend(unit.to_le_bytes());
+    }
+    fs::write(tmp.path().join("config.toml"), bytes).unwrap();
+    for args in [&["storage"][..], &["status"]] {
+        let out = text(&run(args, tmp.path(), None));
+        assert!(
+            out.contains("config.toml") && out.contains("UTF-8"),
+            "{args:?}: {out}"
+        );
+    }
+}
+
+/// Tab completion ends a folder with `\` and the shell then quotes it: `"C:\My Music\"`.
+#[cfg(windows)]
+#[test]
+fn a_quoted_folder_ending_in_a_backslash_is_one_argument() {
+    use crate::common::{run, text};
+    use std::os::windows::process::CommandExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let client = tmp.path().join("client");
+    let store = tmp.path().join("my store");
+    let dir = tmp.path().join("My Music");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a.wav"), b"a").unwrap();
+    let init = run(
+        &[
+            "--data-dir",
+            store.to_str().unwrap(),
+            "init",
+            "--password-stdin",
+        ],
+        &client,
+        Some("correct horse battery\n"),
+    );
+    assert!(init.status.success(), "{}", text(&init));
+    let stemma = |line: String| {
+        Command::new(env!("CARGO_BIN_EXE_stemma"))
+            .raw_arg(line)
+            .env("STEMMA_CLIENT_DIR", &client)
+            .env("STEMMA_CACHE_DIR", client.join("cache"))
+            .env_remove("STEMMA_DATA_DIR")
+            .output()
+            .unwrap()
+    };
+    let at = format!("--data-dir \"{}\\\"", store.display());
+    let out = stemma(format!("{at} project create p"));
+    assert!(out.status.success(), "{}", text(&out));
+    let out = stemma(format!(
+        "{at} snapshot p --dir \"{}\\\" -m \"first \\\"take\\\"\"",
+        dir.display()
+    ));
+    assert!(out.status.success(), "{}", text(&out));
+    let out = stemma(format!("{at} log p"));
+    assert!(text(&out).contains("first \"take\""), "{}", text(&out));
+}
+
+/// Among thousands of samples, "used by another process" alone is no help.
+#[cfg(windows)]
+#[test]
+fn a_snapshot_names_the_file_another_program_holds() {
+    use crate::common::{run, start, text};
+    use std::os::windows::fs::OpenOptionsExt;
+    let (tmp, client, _server) = start();
+    let dir = tmp.path().join("song");
+    fs::create_dir_all(dir.join("Samples")).unwrap();
+    fs::write(dir.join("Samples/kick.wav"), b"kick").unwrap();
+    let store = tmp.path().join("store").to_str().unwrap().to_owned();
+    let on = |args: &[&str]| {
+        let mut full = vec!["--data-dir", store.as_str()];
+        full.extend_from_slice(args);
+        run(&full, &client, None)
+    };
+    assert!(on(&["project", "create", "p"]).status.success());
+    let snapshot = ["snapshot", "p", "--dir", dir.to_str().unwrap(), "-m", "x"];
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(dir.join("Samples/kick.wav"))
+        .unwrap();
+    let out = text(&on(&snapshot));
+    assert!(
+        out.contains("Samples/kick.wav") && out.contains("another program"),
+        "{out}"
+    );
+    drop(held);
+    assert!(on(&snapshot).status.success());
+}

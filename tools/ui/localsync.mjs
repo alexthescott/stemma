@@ -101,7 +101,19 @@ export async function localsync(ctx) {
     await page.waitFor("document.querySelector('#bring-dir') && !/comparing/.test(document.querySelector('.ls-compare')?.textContent || 'comparing')", 'the bring-in page of an empty project');
     t = await page.text('.ls-compare');
     check(/nothing has been saved to this project yet/.test(t) && !/no versions yet/.test(t), `an empty project can be brought in, and the page says pushing makes the first version (${t.slice(0, 80)})`);
-    check(/copy as pathname/.test(await page.text()), 'the bring-in page says how to paste a folder\'s path from Finder');
+    check((process.platform === 'win32' ? /file explorer, right-click the folder ▸ copy as path/ : process.platform === 'darwin' ? /copy as pathname/ : /paste the folder’s whole path/).test(await page.text()),
+      'the bring-in page says how to copy a folder\'s path on this system');
+    // Nothing is above C:\, so on Windows each drive has a button of its own.
+    await page.click('button', 'choose…');
+    await page.waitFor("document.querySelector('.ls-modal .ls-dirs')", 'the folder picker');
+    const drives = await page.eval(`[...document.querySelectorAll('.ls-modal button[aria-label^="drive "]')].map((b) => b.textContent)`);
+    check(process.platform === 'win32' ? drives.includes('C:\\') : drives.length === 0, `the folder picker offers each drive on Windows, and none elsewhere (${drives.join(' ')})`);
+    if (process.platform === 'win32') {
+      await page.click('.ls-modal button', 'C:\\');
+      await page.waitFor("document.querySelector('.ls-modal strong')?.textContent === 'C:\\\\'", 'the top of the drive');
+      check(true, 'and its button opens the top of that drive');
+    }
+    await page.click('.ls-modal button', 'cancel');
     await page.go('#/folders');
     await page.waitFor("document.querySelector('.sync-table')", 'the overview again');
 

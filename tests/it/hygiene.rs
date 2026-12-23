@@ -16,6 +16,7 @@ type Counts = BTreeMap<String, usize>;
 const UNSAFE: &[(&str, usize)] = &[
     ("client/creds.rs", 3),
     ("logging.rs", 3),
+    ("cli/winargs.rs", 1),
     // Reading the person's own SID for the private ACL is the fourth.
     ("platform.rs", 4),
     // Copy-on-write clones: clonefile (macOS), FICLONE (Linux), and on Windows the ReFS block

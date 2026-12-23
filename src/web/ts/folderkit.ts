@@ -86,7 +86,8 @@ export function pickFolder(start: string, onPick: (path: string) => void) {
       h('p', { class: 'muted' }, 'click a folder to open it. "use" below picks the folder that is open, so open the one you want first.'),
       h('div', { class: 'ls-row' },
         r.parent ? h('button', { class: 'button small', type: 'button', onclick: () => show(r.parent) }, 'up') : null,
-        h('button', { class: 'button small', type: 'button', onclick: () => show(r.home) }, 'home')),
+        h('button', { class: 'button small', type: 'button', onclick: () => show(r.home) }, 'home'),
+        (r.drives ?? []).map((d) => h('button', { class: 'button small', type: 'button', 'aria-label': `drive ${d}`, onclick: () => show(d) }, d))),
       h('ul', { class: 'ls-dirs plain' }, r.dirs.map((d) =>
         h('li', null, h('button', { class: 'ls-dir', type: 'button', onclick: () => show(`${r.path.replace(/[\\/]$/, '')}/${d}`) }, `${d}/`)))),
       name,

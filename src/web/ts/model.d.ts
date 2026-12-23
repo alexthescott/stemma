@@ -320,7 +320,8 @@ export interface ActivityBusy {
 }
 export interface LocalActivity { jobs: ActivityJob[]; busy: ActivityBusy[] }
 export interface CompareFile { path: string; status: 'same' | 'node_only' | 'local_only' | 'differs' }
-export interface FolderBrowse { path: string; parent?: string | null; home: string; dirs: string[] }
+/** `drives`: every drive letter on Windows, where nothing is above `C:\\`; empty elsewhere. */
+export interface FolderBrowse { path: string; parent?: string | null; home: string; dirs: string[]; drives?: string[] }
 /** 409 from a folder's sync routes when another sync of it is running: nothing failed, it is not this one's turn. */
 export interface FolderBusy {
   busy: true; error: string;

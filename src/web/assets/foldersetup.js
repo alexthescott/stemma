@@ -84,10 +84,18 @@ export async function bringView(root, project, redo) {
     root.append(windowBox('1 · which folder', [
         h('label', { for: 'bring-dir' }, 'folder on this computer'),
         h('div', { class: 'ls-row' }, dir, h('button', { class: 'button small', type: 'button', onclick: () => pickFolder(dir.value, (chosen) => { dir.value = chosen; panel.run(); }) }, 'choose…')),
-        h('p', { class: 'muted hint' }, 'or paste a path: in Finder, select the folder and press \u2325\u2318C (copy as pathname).'),
+        h('p', { class: 'muted hint' }, pasteHint()),
         h('ul', { class: 'muted ls-explain' }, h('li', null, 'an empty or new folder: the project’s files are downloaded into it.'), h('li', null, 'a folder that already has the files: they are compared first, and matching files are not downloaded again.'), h('li', null, 'a file that differs: you choose which to keep, below. nothing is overwritten without a choice.'), h('li', null, 'a file only in your folder: it stays, ready to push as a new version.'))
     ]), windowBox('2 · what will happen', panel.el), windowBox('3 · bring it in', [h('div', { class: 'ls-row' }, go, h('a', { class: 'button', href: '#/folders' }, 'cancel')), note]));
     await panel.run();
+}
+function pasteHint() {
+    const ua = navigator.userAgent;
+    if (/Windows/.test(ua))
+        return 'or paste a path: in file explorer, right-click the folder ▸ copy as path. the quotes around it are fine.';
+    if (/Mac/.test(ua))
+        return 'or paste a path: in Finder, select the folder and press \u2325\u2318C (copy as pathname).';
+    return 'or paste the folder’s whole path.';
 }
 function connectWindow(err, redo) {
     const url = h('input', { type: 'text', id: 'c-url', placeholder: 'studio-mini.local:9000', autocomplete: 'off', inputmode: 'url' });

@@ -15,6 +15,7 @@ mod launch;
 mod service_cmds;
 mod store_cmds;
 mod users;
+mod winargs;
 use args::{Cli, ClientCommand, Command, ServeArgs, StoreCommand};
 use client_cmds::client_command;
 use store_cmds::store_command;
@@ -22,7 +23,7 @@ use store_cmds::store_command;
 type CliResult = Result<(), Box<dyn Error>>;
 
 pub fn run() -> CliResult {
-    run_with(Cli::parse())
+    run_with(Cli::parse_from(winargs::args()))
 }
 
 fn user_config_path() -> Option<PathBuf> {
@@ -171,6 +172,10 @@ fn run_command(cli: Given) -> CliResult {
     }
     match cli.command {
         Command::Client(command) => client_command(command, cli.data_dir),
+        // It names the store it makes: a new computer has none yet.
+        Command::Store(command @ StoreCommand::RestoreStore { .. }) => {
+            store_command(command, Path::new(""))
+        }
         Command::Store(command) => store_command(command, &data_root(cli.data_dir)?),
     }
 }
