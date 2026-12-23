@@ -5,6 +5,55 @@ release may change how things work, but never what is already stored: a store ma
 is always opened (and upgraded) by a newer one, and a newer store is refused by an older release rather
 than damaged.
 
+## 0.0.5 (2026-12-23)
+
+A Windows and syncing release: fixes for folders that could get stuck, whole USB sticks as projects,
+and pairing computers that share a name. Nothing about how things are stored has changed since 0.0.3.
+
+**Syncing**
+
+- On Windows, a read-only file (a sample off a disc or out of a zip) can be replaced, so it no longer
+  leaves a folder stuck behind "open in another program".
+- A file that became a folder, or a folder that became a file, no longer stops a folder following its
+  line. Anything there that was never synced is named and left alone.
+- A whole drive can be a project. The system's own folders, such as the recycle bin and
+  System Volume Information, are left out.
+- A save that fails because another program holds a file now names the file.
+- A pull that takes the other node's history over yours shows its progress.
+- A sync settings file that can't be read is reported on the sync page.
+
+**Pairing**
+
+- A name already taken no longer leaves half a pairing and a used-up code. A name you chose is checked
+  first; a default name is numbered, so computers that share a name can pair.
+
+**Windows**
+
+- A quoted folder ending in a backslash, as Tab completion writes it, is read correctly.
+- The folder picker offers every drive and accepts Explorer's "copy as path".
+- `restore-store` works on a new computer with no store set up yet.
+- A config file saved as UTF-16 is named as the problem instead of "not configured".
+- Secret files written from an administrator's terminal can be read by your ordinary programs.
+
+**In the browser**
+
+- A button keeps keyboard focus after it has done its work or failed, and the sync page keeps it
+  when it redraws.
+- Screen readers hear one short line for the upload summary and transfers.
+
+**Safety**
+
+- ffmpeg now opens only a fixed list of file types.
+
+**Known issues**
+
+- A file name that differs only in capital letters, changed on both computers, has to be renamed by
+  hand. Nothing is lost (`docs/known-bugs.md`).
+- Share into Stemma has only been tried with a test request, not on a real iPhone.
+- Windows: block cloning on ReFS and Dev Drive has not run on a real volume yet; on any failure Stemma
+  stores the file as before (`docs/known-bugs.md`).
+- The window has been tested on macOS only.
+
 ## 0.0.4 (2026-12-21)
 
 A reliability release: fixes for uploads, syncing, purging and phone screens, and faster history and
