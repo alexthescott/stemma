@@ -106,6 +106,7 @@ pub fn restore_deleted_line(cfg: &Path, dir: &str) -> ClientResult<()> {
 /// deleted (starting over is "stop following" and bringing the project in again).
 pub fn relink(cfg: &Path, old_dir: &str, new_dir: &Path) -> ClientResult<Link> {
     use super::super::links;
+    let new_dir = &crate::platform::typed_path(new_dir);
     let new = crate::platform::canonicalize(new_dir)
         .map_err(|e| ClientError::local(format!("cannot use {}", new_dir.display()), e))?;
     if !new.is_dir() {
@@ -159,6 +160,7 @@ pub fn compare_new(
     dir: &Path,
     line: &str,
 ) -> ClientResult<NewComparison> {
+    let dir = &crate::platform::typed_path(dir);
     let server = &super::super::nodes::signed_in_as(&creds::load(cfg)?, server);
     let server_url = super::super::parse_server_url(server)?;
     let link = Link {
@@ -318,6 +320,18 @@ pub fn follow(
 /// The folder to follow in, created if it is new, as a canonical UTF-8 path, and whether it
 /// already has anything in it.
 fn open_folder(dir: &Path) -> ClientResult<(String, bool)> {
+    let dir = &crate::platform::typed_path(dir);
+    // The page's server runs somewhere the person never sees: a bare name would land there.
+    if !dir.is_absolute() {
+        return Err(ClientError::Invalid(format!(
+            "{} is not a whole path. Give all of it, for example {}",
+            dir.display(),
+            crate::platform::home_dir()
+                .join("Music")
+                .join("song")
+                .display()
+        )));
+    }
     if !dir.exists() {
         fs::create_dir_all(dir)
             .map_err(|e| ClientError::local(format!("cannot create {}", dir.display()), e))?;

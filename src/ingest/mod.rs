@@ -22,6 +22,22 @@ use std::path::{Path, PathBuf};
 
 const ALWAYS_EXCLUDED_DIRS: &[&str] = &[".stemma", ".stemma-trash"];
 
+/// Folders the system keeps at the top of a drive: deleted files, search indexes, restore points.
+/// Nobody's work, and most cannot even be opened, which would stop a whole USB stick from being a
+/// project.
+pub fn is_system_folder(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "$RECYCLE.BIN",
+        "System Volume Information",
+        ".Trashes",
+        ".Spotlight-V100",
+        ".fseventsd",
+        ".TemporaryItems",
+        ".DocumentRevisions-V100",
+    ];
+    NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
 #[derive(Debug)]
 pub enum IngestError {
     /// Nothing was written; lists every problem.
@@ -29,6 +45,8 @@ pub enum IngestError {
     NotADirectory(PathBuf),
     Store(StoreError),
     Model(ModelError),
+    /// One file (its path in the folder) could not be opened.
+    Unreadable(String, io::Error),
     Io(io::Error),
 }
 
@@ -49,6 +67,9 @@ impl fmt::Display for IngestError {
             Self::NotADirectory(p) => write!(f, "{} is not a directory", p.display()),
             Self::Store(e) => e.fmt(f),
             Self::Model(e) => e.fmt(f),
+            Self::Unreadable(path, e) => {
+                write!(f, "cannot read {path}: {}", crate::platform::io_text(e))
+            }
             Self::Io(e) => write!(f, "I/O error: {e}"),
         }
     }
@@ -221,6 +242,8 @@ fn store_files(
         .min(to_read.len().max(1));
     let cloned = std::sync::atomic::AtomicUsize::new(0);
     let slots = crate::parallel::try_map(&to_read, workers, |f| {
+        // Opened first, so a file nobody else may read (a DAW has it) is named.
+        let file = File::open(&f.abs).map_err(|e| IngestError::Unreadable(f.rel.clone(), e))?;
         // Big files first try to share disk space with the folder (docs/spec.md §5, "File
         // objects"); small ones gain nothing and stay plain chunks.
         if f.size >= u64::from(crate::store::MAX_CHUNK) {
@@ -229,11 +252,7 @@ fn store_files(
                 return Ok(rec);
             }
         }
-        File::open(&f.abs)
-            .map_err(IngestError::from)
-            .and_then(|file| {
-                crate::store::ingest_reader_unsynced(blobs, file).map_err(IngestError::from)
-            })
+        crate::store::ingest_reader_unsynced(blobs, file).map_err(IngestError::from)
     });
     // One flush for the whole folder, before any manifest can name these chunks.
     blobs.sync_barrier()?;
@@ -340,6 +359,7 @@ impl<'a> Walk<'a> {
     fn skips_dir(&self, name: &str, path: &Path) -> bool {
         self.rules.is_ignored(name, true)
             || ALWAYS_EXCLUDED_DIRS.contains(&name)
+            || is_system_folder(name)
             || path
                 .canonicalize()
                 .is_ok_and(|canon| self.exclude.contains(&canon))

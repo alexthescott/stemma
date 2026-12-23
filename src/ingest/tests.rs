@@ -99,6 +99,16 @@ fn data_dir_inside_ingested_folder_is_excluded() {
 }
 
 #[test]
+fn the_systems_own_folders_on_a_drive_are_left_out() {
+    let f = fixture();
+    write(&f.root, "keep.txt", b"k");
+    write(&f.root, "$RECYCLE.BIN/S-1-5/deleted.wav", b"gone");
+    write(&f.root, "System Volume Information/tracking.log", b"x");
+    write(&f.root, ".Spotlight-V100/index", b"x");
+    assert_eq!(paths(&ingest(&f).unwrap()), ["keep.txt"]);
+}
+
+#[test]
 fn manifest_paths_are_nfc() {
     use unicode_normalization::is_nfc;
     let f = fixture();

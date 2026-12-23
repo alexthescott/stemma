@@ -107,7 +107,7 @@ fn copy_verified(root: &Path, stash_root: &Path, path: &str, hash: &str) -> Clie
         fs::create_dir_all(parent)
             .map_err(|e| ClientError::local(format!("cannot create {}", parent.display()), e))?;
     }
-    fs::copy(&from, &to)
+    crate::platform::copy_file(&from, &to)
         .map_err(|e| ClientError::local(format!("cannot copy {path} into the stash"), e))?;
     let copied = super::scan::hash_file(&to)
         .map_err(|e| ClientError::local(format!("cannot read the stashed copy of {path}"), e))?;

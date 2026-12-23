@@ -4,9 +4,10 @@
 //! right before it changes; safe to re-plan and run again after an interruption.
 
 use super::down::{
-    announce, changed_meanwhile, current_hash, failed, in_use_or_failed, install_new, make_parent,
-    pair_case_renames, prune_empty_parents, rename_case, sync_dir, temp_path, trash_slot,
-    unseen_in_the_way, write_path, ApplyOptions, Changes, DownError, Entry, Fetcher, Got, Source,
+    announce, changed_meanwhile, current_hash, failed, in_the_way, in_use_or_failed, install_new,
+    is_folder, make_parent, make_way, pair_case_renames, prune_empty_parents, refuse_unless_clear,
+    rename_case, staged_path, sync_dir, trash_slot, unseen_in_the_way, write_path, ApplyOptions,
+    Changes, DownError, Entry, Fetcher, Got, Source,
 };
 use super::localcopy::InFolder;
 use super::reconcile::{Op, PlanItem};
@@ -42,7 +43,7 @@ fn keep_in_trash(trash: &Path, rel: &str, from: &Path) -> Result<(), DownError> 
 
 /// On the disk before the original goes: this may be the only copy.
 fn copy_flushed(from: &Path, to: &Path) -> std::io::Result<()> {
-    fs::copy(from, to)?;
+    crate::platform::copy_file(from, to)?;
     crate::platform::sync_file(to)
 }
 
@@ -95,7 +96,9 @@ fn check_plan(target: &Target, items: &[PlanItem], renamed: &Renames) -> Result<
         let source_hash = it.source.as_ref().map(|s| s.hash.as_str());
         match it.op {
             Op::Add => {
+                // A folder there has its own check, below.
                 if local.get(&it.path).is_none()
+                    && !is_folder(&dest)
                     && !renamed.contains_key(&it.path)
                     && fs::symlink_metadata(&dest).is_ok()
                     && current_hash(&dest)?.as_deref() != source_hash
@@ -110,7 +113,16 @@ fn check_plan(target: &Target, items: &[PlanItem], renamed: &Renames) -> Result<
             }
         }
     }
-    Ok(())
+    let removes = paths_of(items, |op| op == Op::Delete).collect();
+    let writes: Vec<&str> = paths_of(items, |op| op != Op::Delete).collect();
+    refuse_unless_clear(root, &writes, &removes)
+}
+
+fn paths_of(items: &[PlanItem], wanted: impl Fn(Op) -> bool) -> impl Iterator<Item = &str> {
+    items
+        .iter()
+        .filter(move |i| wanted(i.op))
+        .map(|i| i.path.as_str())
 }
 
 /// Nothing real is touched, sources included, so none is gone before every copy is made. What was
@@ -136,7 +148,14 @@ fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a
             .filter_map(|i| i.source.as_ref())
     };
     announce(fetcher.progress, to_write());
-    super::down::clear_stale_parts(root, &super::down::parts_for(root, to_write()));
+    let staged_at: Vec<PathBuf> = items
+        .iter()
+        .filter_map(|i| {
+            let dest = write_path(root, &i.path).ok()?;
+            Some(staged_path(root, &i.path, &dest, i.source.as_ref()?))
+        })
+        .collect();
+    super::down::clear_stale_parts(root, &staged_at.into_iter().collect());
     let leaving = items
         .iter()
         .filter(|i| i.op != Op::Add)
@@ -146,8 +165,8 @@ fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a
     for it in items.iter().filter(|i| i.op != Op::Delete) {
         let Some(entry) = &it.source else { continue };
         let dest = write_path(root, &it.path)?;
-        let tmp = temp_path(&dest, entry);
-        make_parent(&dest)?;
+        let tmp = staged_path(root, &it.path, &dest, entry);
+        make_parent(&tmp)?;
         let got = fetcher.fetch_one(entry, &tmp, Some(&mut near))?;
         staged.push(Staged {
             item: it,
@@ -205,6 +224,7 @@ impl<'a, 't> Applying<'a, 't> {
         } in staged
         {
             let Some(entry) = &it.source else { continue };
+            make_way(dest)?;
             let cur = current_hash(dest)?;
             if cur.as_deref() == Some(entry.hash.as_str()) {
                 crate::client::remove_logged(tmp); // already in place
@@ -221,7 +241,7 @@ impl<'a, 't> Applying<'a, 't> {
                         keep_in_trash(self.target.trash, &it.path, dest)?;
                         self.done.kept += 1;
                     }
-                    crate::platform::retry_in_use(|| fs::rename(tmp, dest))
+                    crate::platform::retry_in_use(|| crate::platform::rename_over(tmp, dest))
                         .map_err(|x| in_use_or_failed("replace", dest, x))?;
                     self.done.replaced += 1;
                 }
@@ -240,9 +260,12 @@ impl<'a, 't> Applying<'a, 't> {
         Ok(())
     }
 
-    fn remove(&mut self, items: &[PlanItem]) -> Result<(), DownError> {
+    fn remove<'i>(
+        &mut self,
+        items: impl IntoIterator<Item = &'i PlanItem>,
+    ) -> Result<(), DownError> {
         let (root, local) = (self.target.root, self.target.local);
-        for it in items.iter().filter(|i| i.op == Op::Delete) {
+        for it in items.into_iter().filter(|i| i.op == Op::Delete) {
             if self.renamed.values().any(|old| *old == it.path) {
                 continue; // renamed in place: the same file is under its new name now
             }
@@ -257,7 +280,7 @@ impl<'a, 't> Applying<'a, 't> {
                 keep_in_trash(self.target.trash, &it.path, &dest)?;
                 self.done.kept += 1;
             }
-            crate::platform::retry_in_use(|| fs::remove_file(&dest))
+            crate::platform::retry_in_use(|| crate::platform::remove_file(&dest))
                 .map_err(|x| in_use_or_failed("remove", &dest, x))?;
             prune_empty_parents(root, &dest);
             self.done.deleted += 1;
@@ -271,9 +294,12 @@ pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, Do
     let renamed = case_renames(target, items);
     check_plan(target, items, &renamed)?;
     let staged = fetch_all(target, items)?;
+    let writes: Vec<&str> = paths_of(items, |op| op != Op::Delete).collect();
+    let first = in_the_way(&writes, paths_of(items, |op| op == Op::Delete));
     let mut applying = Applying::new(target, &renamed);
+    applying.remove(items.iter().filter(|i| first.contains(i.path.as_str())))?;
     applying.write(&staged)?;
-    applying.remove(items)?;
+    applying.remove(items.iter().filter(|i| !first.contains(i.path.as_str())))?;
     Ok(applying.done)
 }
 

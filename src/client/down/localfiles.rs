@@ -212,7 +212,10 @@ pub(in crate::client) fn parts_for<'a>(
     entries: impl Iterator<Item = &'a Entry>,
 ) -> HashSet<PathBuf> {
     entries
-        .filter_map(|e| Some(temp_path(&safe_join(root, &e.path).ok()?, e)))
+        .filter_map(|e| {
+            let dest = safe_join(root, &e.path).ok()?;
+            Some(super::staged_path(root, &e.path, &dest, e))
+        })
         .collect()
 }
 
@@ -229,7 +232,15 @@ pub(in crate::client) fn current_hash(p: &Path) -> Result<Option<String>, DownEr
             "{} is not a regular file (a folder or link is in the way); nothing was changed",
             p.display()
         ))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // Not a directory: a file stands where a folder above it goes, so it is not there either.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
         Err(e) => Err(failed(&format!("cannot read {}", p.display()), e)),
     }
 }
@@ -239,7 +250,7 @@ pub(in crate::client) use crate::platform::sync_dir;
 pub(in crate::client) fn prune_empty_parents(root: &Path, file: &Path) {
     let mut dir = file.parent();
     while let Some(d) = dir {
-        if d == root || !d.starts_with(root) || fs::remove_dir(d).is_err() {
+        if d == root || !d.starts_with(root) || crate::platform::remove_dir(d).is_err() {
             break; // not empty (or not ours to remove): stop, never recurse
         }
         dir = d.parent();

@@ -17,12 +17,14 @@ mod folders;
 mod localfiles;
 mod mirror;
 mod pulling;
+mod swaps;
 mod transfer;
 pub use applying::*;
 pub use folders::*;
 pub use localfiles::*;
 pub use mirror::*;
 pub use pulling::*;
+pub(in crate::client) use swaps::*;
 pub(in crate::client) use transfer::*;
 
 /// Every temporary download ends with this.

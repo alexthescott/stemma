@@ -58,6 +58,83 @@ pub struct Atomic<'a> {
     pub staging: Option<&'a Path>,
 }
 
+/// [`std::fs::rename`] onto a file that may be marked read-only (samples copied off a disc or out
+/// of a zip). macOS and Linux replace one; Windows answers "access denied", as if it were in use.
+pub fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    unmarked(to, || std::fs::rename(from, to))
+}
+
+/// [`std::fs::remove_file`] for a file that may be marked read-only.
+pub fn remove_file(path: &Path) -> io::Result<()> {
+    unmarked(path, || std::fs::remove_file(path))
+}
+
+/// [`std::fs::remove_dir`] for a folder that may be marked read-only, as Windows marks one that
+/// was given an icon of its own.
+pub fn remove_dir(path: &Path) -> io::Result<()> {
+    unmarked(path, || std::fs::remove_dir(path))
+}
+
+/// [`std::fs::copy`] into a file that can then be written, flushed and replaced: Windows copies
+/// the read-only mark along with the bytes.
+pub fn copy_file(from: &Path, to: &Path) -> io::Result<u64> {
+    let n = std::fs::copy(from, to)?;
+    #[cfg(windows)]
+    set_read_only(to, false)?;
+    Ok(n)
+}
+
+/// Runs `op` with the read-only mark off `path`, and puts it back if `op` fails.
+fn unmarked<T>(path: &Path, op: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    #[cfg(windows)]
+    {
+        let marked = std::fs::symlink_metadata(path)
+            .is_ok_and(|m| !m.is_symlink() && m.permissions().readonly());
+        if marked {
+            set_read_only(path, false)?;
+            return op().inspect_err(|_| drop(set_read_only(path, true)));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    op()
+}
+
+#[cfg(windows)]
+fn set_read_only(path: &Path, on: bool) -> io::Result<()> {
+    let mut p = std::fs::metadata(path)?.permissions();
+    if p.readonly() == on {
+        return Ok(());
+    }
+    p.set_readonly(on);
+    std::fs::set_permissions(path, p)
+}
+
+/// A folder as a person gives it. On Windows: without the quotes that Explorer's "Copy as path"
+/// and cmd's `set X="..."` leave around it, and with `D:` meaning that drive, not wherever this
+/// program last was on it. Elsewhere a quote is a legal character, so nothing changes.
+pub fn typed_path(p: &Path) -> PathBuf {
+    if !cfg!(windows) {
+        return p.to_owned();
+    }
+    let Some(s) = p.to_str() else {
+        return p.to_owned();
+    };
+    let trimmed = s.trim();
+    let t = trimmed.trim_matches('"');
+    let b = t.as_bytes();
+    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    if drive && b.len() == 2 {
+        return PathBuf::from(format!("{t}\\"));
+    }
+    // A name of its own may start with a space; a drive or a share never does.
+    if drive || t.starts_with('\\') || t.len() < trimmed.len() {
+        PathBuf::from(t)
+    } else {
+        p.to_owned()
+    }
+}
+
 /// Replaces `path` so a reader sees the old file or the new one, never half. The staging file is
 /// `<name>.<pid>-<n>.tmp`, which is unique to this call because several processes may write one
 /// file, and which `client::creds::sweep_stale_tmp` cleans up after a crash. Small files only.
@@ -488,7 +565,8 @@ pub fn retry_in_use<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::R
     }
 }
 
-/// Windows' `chmod 600`/`700` for secrets and their folder: an owner-only ACL, nothing inherited.
+/// Windows' `chmod 600`/`700` for secrets and their folder: an ACL for this person only, nothing
+/// inherited.
 #[cfg(not(unix))]
 pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
@@ -542,29 +620,60 @@ pub fn is_shared(path: &Path) -> bool {
 pub mod win {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW,
-        SDDL_REVISION_1, SE_FILE_OBJECT,
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
     };
     use windows_sys::Win32::Security::{
-        GetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION,
-        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
     };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     pub fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
         s.encode_wide().chain(std::iter::once(0)).collect()
     }
 
+    /// `S-1-5-21-...` of the person this process runs as.
+    fn current_user_sid() -> std::io::Result<String> {
+        // SAFETY: the token handle is closed below; `buf` is aligned for TOKEN_USER and as long as
+        // the call is told, and the SID it points at lives inside it; `text` is freed after use.
+        unsafe {
+            let mut token = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // TOKEN_USER and the longest SID there is (68 bytes).
+            let mut buf = [0u64; 16];
+            let mut used = 0;
+            let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), 128, &mut used);
+            let failed = std::io::Error::last_os_error();
+            CloseHandle(token);
+            if ok == 0 {
+                return Err(failed);
+            }
+            let user = &*buf.as_ptr().cast::<TOKEN_USER>();
+            let mut text = std::ptr::null_mut();
+            if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+            LocalFree(text.cast());
+            Ok(sid)
+        }
+    }
+
     pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
-        // Protected DACL (P) with one ACE: full access (FA) for the object's owner (OW);
-        // folders pass it on to files and subfolders created inside them (OICI).
-        let sddl = if path.is_dir() {
-            "D:P(A;OICI;FA;;;OW)"
-        } else {
-            "D:P(A;;FA;;;OW)"
-        };
-        let sddl = wide(std::ffi::OsStr::new(sddl));
+        // Protected DACL (P): full access (FA) for the object's owner (OW) and for this person;
+        // folders pass it on to files and subfolders created inside them (OICI). Both, because
+        // in an administrator's terminal the owner is the Administrators group, which the same
+        // person's ordinary programs do not count as.
+        let inherit = if path.is_dir() { "OICI" } else { "" };
+        let me = current_user_sid()?;
+        let sddl = format!("D:P(A;{inherit};FA;;;OW)(A;{inherit};FA;;;{me})");
+        let sddl = wide(std::ffi::OsStr::new(&sddl));
         let target = wide(path.as_os_str());
         // SAFETY: pointers are valid for each call; `dacl` points into `sd`, which is used before
         // LocalFree frees it.
@@ -667,6 +776,90 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("config.toml")]);
+    }
+
+    #[test]
+    fn a_read_only_file_is_replaced_removed_and_copied_like_any_other() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: &str| d.path().join(n);
+        let read_only = |n: &str, data: &[u8]| {
+            std::fs::write(at(n), data).unwrap();
+            let mut p = std::fs::metadata(at(n)).unwrap().permissions();
+            p.set_readonly(true);
+            std::fs::set_permissions(at(n), p).unwrap();
+        };
+        read_only("a.wav", b"old");
+        std::fs::write(at("tmp"), b"new").unwrap();
+        rename_over(&at("tmp"), &at("a.wav")).unwrap();
+        assert_eq!(std::fs::read(at("a.wav")).unwrap(), b"new");
+
+        read_only("b.wav", b"bytes");
+        assert_eq!(copy_file(&at("b.wav"), &at("c.wav")).unwrap(), 5);
+        if cfg!(windows) {
+            sync_file(&at("c.wav")).unwrap();
+        }
+        remove_file(&at("b.wav")).unwrap();
+        assert!(!at("b.wav").exists());
+
+        // A folder with an icon of its own carries the mark too.
+        std::fs::create_dir(at("custom")).unwrap();
+        #[cfg(windows)]
+        set_read_only(&at("custom"), true).unwrap();
+        remove_dir(&at("custom")).unwrap();
+        assert!(!at("custom").exists());
+
+        // A replacement that fails leaves the mark as it was.
+        read_only("kept.wav", b"kept");
+        assert!(rename_over(&at("missing"), &at("kept.wav")).is_err());
+        assert!(std::fs::metadata(at("kept.wav"))
+            .unwrap()
+            .permissions()
+            .readonly());
+        remove_file(&at("kept.wav")).unwrap();
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_quote_is_part_of_a_name_where_the_system_allows_one() {
+        assert_eq!(
+            typed_path(Path::new("/m/\"live\"")),
+            Path::new("/m/\"live\"")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_is_understood_as_explorer_and_cmd_write_it() {
+        for (typed, meant) in [
+            (r#""C:\My Music\Song""#, r"C:\My Music\Song"),
+            (r"  C:\My Music ", r"C:\My Music"),
+            ("D:", r"D:\"),
+            (r#""d:""#, r"d:\"),
+            (r"C:\Music\", r"C:\Music\"),
+            (r"..\Music", r"..\Music"),
+            (" Music", " Music"),
+        ] {
+            assert_eq!(typed_path(Path::new(typed)), Path::new(meant), "{typed}");
+        }
+    }
+
+    /// In an administrator's terminal the owner of a new file is a group the same person's
+    /// ordinary programs are not in, so the person has to be named as well.
+    #[cfg(windows)]
+    #[test]
+    fn a_private_file_names_the_person_and_nobody_else() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("secret");
+        private_file(&path, true).unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        let me = std::env::var("USERNAME").unwrap().to_lowercase();
+        assert!(text.contains(&format!("\\{me}:(f)")), "{text}");
+        assert_eq!(text.matches(":(").count(), 2, "the owner and me: {text}");
+        assert!(std::fs::read(&path).is_ok());
     }
 
     #[test]

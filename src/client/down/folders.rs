@@ -25,7 +25,7 @@ pub struct FoldersApplied {
 /// Names the operating system scatters into folders the person never looked at. A folder holding
 /// only these is empty as far as syncing goes (the scan skips them too), so it may be removed.
 /// Never a project's own ignore patterns: those can match real work.
-fn is_os_junk(name: &str) -> bool {
+pub(super) fn is_os_junk(name: &str) -> bool {
     matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini" | "Icon\r") || name.starts_with("._")
 }
 
@@ -44,11 +44,12 @@ fn only_junk(dir: &Path) -> Option<Vec<PathBuf>> {
 }
 
 /// Removes `dir` if nothing but OS junk is in it. False when it holds anything else (or is gone).
-fn remove_if_empty(dir: &Path) -> bool {
+pub(super) fn remove_if_empty(dir: &Path) -> bool {
     let Some(junk) = only_junk(dir) else {
         return false;
     };
-    junk.iter().all(|p| fs::remove_file(p).is_ok()) && fs::remove_dir(dir).is_ok()
+    junk.iter().all(|p| crate::platform::remove_file(p).is_ok())
+        && crate::platform::remove_dir(dir).is_ok()
 }
 
 /// The folders [`apply_folders`] would make and remove, for a plan shown before anything changes.

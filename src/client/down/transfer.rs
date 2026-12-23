@@ -2,7 +2,7 @@ use super::super::error::{ClientError, ClientResult};
 use super::super::http::{enc, Http};
 use super::super::localcopy::InFolder;
 use super::super::progress::Progress;
-use super::localfiles::{clear_stale_parts, current_hash, parts_for, temp_path, write_path};
+use super::localfiles::{clear_stale_parts, current_hash, parts_for, write_path};
 use super::{failed, DownError, Entry, Source};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -191,8 +191,8 @@ impl Fetcher<'_> {
         let mut staged = Vec::with_capacity(entries.len());
         for &e in entries {
             let dest = write_path(root, &e.path)?;
-            let tmp = temp_path(&dest, e);
-            make_parent(&dest)?;
+            let tmp = super::staged_path(root, &e.path, &dest, e);
+            make_parent(&tmp)?;
             let got = self.fetch_one(e, &tmp, Some(&mut *near))?;
             staged.push((e, dest, tmp, got));
         }

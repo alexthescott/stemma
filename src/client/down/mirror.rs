@@ -12,6 +12,7 @@ use super::localfiles::{
     trash_slot, write_path,
 };
 use super::match_folders;
+use super::swaps::{in_the_way, make_way, refuse_unless_clear};
 use super::transfer::{fetch_manifest, fetch_tree, line_head, Fetcher, Got, HttpSource};
 use super::{ApplyOptions, Changes, DownError, Entry, Source};
 use std::collections::BTreeMap;
@@ -126,6 +127,10 @@ pub fn mirror_apply(
 ) -> Result<Mirrored, DownError> {
     // Nothing real is touched until every needed file is fetched and verified.
     let wanted: Vec<&Entry> = plan.new_files.iter().chain(&plan.overwrites).collect();
+    let writing: Vec<&str> = wanted.iter().map(|e| e.path.as_str()).collect();
+    let extras = || plan.extras.iter().map(String::as_str);
+    refuse_unless_clear(root, &writing, &extras().collect())?;
+    let first = in_the_way(&writing, extras());
     // What is replaced or extra leaves the folder (for the trash), so its bytes may be shared.
     let leaving = plan
         .overwrites
@@ -144,8 +149,19 @@ pub fn mirror_apply(
     let case_renamed = rename_cases_in_place(root, local, plan)?;
     done.moved += case_renamed.len();
     let mut changes = Changes::new(opts);
+    let take_out = |p: &str, done: &mut Mirrored, changes: &mut Changes| {
+        if trash_extra(root, trash, p, local.get(p))? {
+            done.trashed += 1;
+            changes.count()?;
+        }
+        Ok::<(), DownError>(())
+    };
+    for p in &first {
+        take_out(p, &mut done, &mut changes)?;
+    }
     // A differing local copy goes to the trash first.
     for (e, dest, tmp, got) in &temps {
+        make_way(dest)?;
         let was = case_renamed
             .get(e.path.as_str())
             .copied()
@@ -163,9 +179,8 @@ pub fn mirror_apply(
         if case_renamed.values().any(|o| o == p) {
             continue; // it is the new name now
         }
-        if trash_extra(root, trash, p, local.get(p))? {
-            done.trashed += 1;
-            changes.count()?;
+        if !first.contains(p.as_str()) {
+            take_out(p, &mut done, &mut changes)?;
         }
     }
     Ok(done)

@@ -622,3 +622,91 @@ fn both_sides_moved_the_same_file() {
     assert_eq!(t["b/pad.wav"], pattern(SAMPLE, 12));
     assert!(!t.contains_key("keys/pad.wav"));
 }
+
+fn set_read_only(file: &Path) {
+    let mut p = fs::metadata(file).unwrap().permissions();
+    p.set_readonly(true);
+    fs::set_permissions(file, p).unwrap();
+}
+
+/// Samples copied off a disc or out of a zip are often read-only. Windows then refuses to replace
+/// them, which once read as "open in another program" for ever.
+#[test]
+fn read_only_files_follow_the_line_like_any_other() {
+    let w = world_with_samples();
+    for name in ["kick.wav", "notes.md", "song.als", "keys/pad.wav"] {
+        set_read_only(&w.b.join(name));
+    }
+    w.put(&w.a, "kick.wav", &pattern(300_000, 7));
+    fs::remove_file(w.a.join("notes.md")).unwrap();
+    fs::rename(w.a.join("keys/pad.wav"), w.a.join("keys/pad-warm.wav")).unwrap();
+    w.sync(&w.a);
+    let before = w.proxy.received();
+    let out = w.down(&w.b);
+    assert_eq!(tree(&w.b), tree(&w.a));
+    assert!(out.contains("1 moved here without downloading"), "{out}");
+    assert!(
+        w.proxy.received() - before < 300_000 + SAMPLE as u64,
+        "the read-only file that moved was not downloaded: {out}"
+    );
+
+    // With work of my own in it, and theirs chosen: mine is kept first.
+    let mine = w.b.join("song.als");
+    // Through a new file, as programs that save over a read-only one do.
+    fs::remove_file(&mine).unwrap();
+    fs::write(&mine, b"mine").unwrap();
+    set_read_only(&mine);
+    w.put(&w.a, "song.als", b"theirs");
+    w.sync(&w.a);
+    let v = w.rec(&w.b, &["--apply", "--yes", "--choose", "song.als=theirs"]);
+    assert_eq!(v["applied"]["kept"], 1, "{v}");
+    assert_eq!(tree(&w.b), tree(&w.a));
+}
+
+/// `stems` was a bounced file and is now a folder of stems; `takes/` was a folder and is now one
+/// file. Every way of following the line has to manage both.
+#[test]
+fn a_file_that_became_a_folder_and_a_folder_that_became_a_file_are_followed() {
+    let swapped = || {
+        let w = world();
+        w.put(&w.a, "stems", b"one bounce");
+        w.put(&w.a, "takes/1.wav", b"take 1");
+        w.put(&w.a, "takes/deep/2.wav", b"take 2");
+        w.sync(&w.a);
+        w.down(&w.b);
+        fs::remove_file(w.a.join("stems")).unwrap();
+        w.put(&w.a, "stems/kick.wav", b"kick");
+        w.put(&w.a, "stems/deep/snare.wav", b"snare");
+        fs::remove_dir_all(w.a.join("takes")).unwrap();
+        w.put(&w.a, "takes", b"the comp");
+        w.sync(&w.a);
+        // What the system leaves in a folder does not hold it back.
+        w.put(&w.b, "takes/deep/desktop.ini", b"junk");
+        w
+    };
+    let done = |w: &World| {
+        assert_eq!(tree(&w.b), tree(&w.a));
+        assert!(w.sync(&w.b).contains("Up to date"), "no phantom changes");
+    };
+    let w = swapped();
+    w.down(&w.b);
+    done(&w);
+
+    let w = swapped();
+    w.rec(&w.b, &["--apply", "--yes"]);
+    done(&w);
+
+    let w = swapped();
+    let b = w.b.to_str().unwrap();
+    w.ok(&["sync", b, "--down", "--hard", "--yes"]);
+    done(&w);
+
+    // Work of mine inside the folder that has to go: named, and nothing is touched.
+    let w = swapped();
+    w.put(&w.b, "takes/mine.wav", b"only here");
+    let before = tree(&w.b);
+    let b = w.b.to_str().unwrap();
+    let out = w.fails(&["reconcile", b, "--apply", "--yes"]);
+    assert!(out.contains("takes/mine.wav"), "{out}");
+    assert_eq!(tree(&w.b), before);
+}

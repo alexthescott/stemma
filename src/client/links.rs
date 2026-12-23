@@ -157,7 +157,8 @@ impl Links {
 
     /// Links matching a folder path or a project name.
     pub fn select(&self, what: &str) -> Vec<usize> {
-        let as_path = crate::platform::canonicalize(Path::new(what)).ok();
+        let typed = crate::platform::typed_path(Path::new(what));
+        let as_path = crate::platform::canonicalize(&typed).ok();
         self.links
             .iter()
             .enumerate()

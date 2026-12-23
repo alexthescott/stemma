@@ -3,6 +3,7 @@ use super::localfiles::{
     changed_meanwhile, current_hash, pair_case_renames, prune_empty_parents, rename_case,
     safe_join, sync_dir, unseen_in_the_way, write_path,
 };
+use super::swaps::{in_the_way, make_way, refuse_unless_clear};
 use super::transfer::{Fetcher, Got};
 use super::{failed, Applied, ApplyOptions, Changes, DownError, Entry, Source};
 use serde::{Deserialize, Serialize};
@@ -95,7 +96,8 @@ fn refuse_unseen_in_the_way(
         if !base.contains_key(p) && !case_renamed.contains_key(p) && local.get(*p) != Some(&e.hash)
         {
             let dest = safe_join(root, p)?;
-            if fs::symlink_metadata(&dest).is_ok() {
+            // A folder there has its own check (`refuse_unless_clear`).
+            if fs::symlink_metadata(&dest).is_ok_and(|m| !m.is_dir()) {
                 return Err(unseen_in_the_way(p));
             }
         }
@@ -105,8 +107,16 @@ fn refuse_unseen_in_the_way(
 
 /// The error for a file that could not be replaced or removed. On Windows a file open in another
 /// program (a DAW playing it, say) cannot be; that gets its own message, after a few retries.
+/// "Access denied" can also mean the account may not change it, so that one says both.
 pub(in crate::client) fn in_use_or_failed(verb: &str, dest: &Path, x: std::io::Error) -> DownError {
-    if crate::platform::is_in_use(&x) {
+    if cfg!(windows) && x.kind() == std::io::ErrorKind::PermissionDenied {
+        DownError::Failed(format!(
+            "cannot {verb} {}: it is open in another program (a DAW or media player?), or this \
+             account may not change it. Close it (or check its Security tab) and run the same \
+             command again; files already done stay done.",
+            dest.display()
+        ))
+    } else if crate::platform::is_in_use(&x) {
         DownError::Failed(format!(
             "cannot {verb} {}: it is open in another program (a DAW or media player?). Close it \
              and run the same command again; files already done stay done.",
@@ -174,11 +184,19 @@ pub fn apply(
     refuse_unseen_in_the_way(root, local, &base, &target, &case_renamed)?;
     let writes = files_to_write(local, &target);
     let deletes = files_to_remove(local, &base, &target, &case_renamed);
+    let writing: Vec<&str> = writes.iter().map(|e| e.path.as_str()).collect();
+    let deleting = deletes.iter().map(|e| e.path.as_str());
+    refuse_unless_clear(root, &writing, &deleting.clone().collect())?;
+    let first = in_the_way(&writing, deleting);
+    let (blocking, deletes): (Vec<&Entry>, Vec<&Entry>) = deletes
+        .into_iter()
+        .partition(|e| first.contains(e.path.as_str()));
 
     // Nothing real is touched until every file is fetched and verified. A file the folder already
     // has under another name is copied from there instead of downloaded.
     let leaving = writes
         .iter()
+        .chain(&blocking)
         .chain(&deletes)
         .map(|e| e.path.as_str())
         .filter(|p| local.contains_key(*p));
@@ -199,7 +217,18 @@ pub fn apply(
         rename_case(root, &old.path, new)?;
         done.moved += 1;
     }
+    let remove = |e: &Entry, done: &mut Applied, changes: &mut Changes| {
+        if commit_remove(root, e)? {
+            done.removed += 1;
+            changes.count()?;
+        }
+        Ok::<(), DownError>(())
+    };
+    for e in &blocking {
+        remove(e, &mut done, &mut changes)?;
+    }
     for (e, dest, tmp, got) in &temps {
+        make_way(dest)?;
         let expected = base
             .get(e.path.as_str())
             .or_else(|| case_renamed.get(e.path.as_str()))
@@ -213,11 +242,7 @@ pub fn apply(
         changes.count()?;
     }
     for e in &deletes {
-        if !commit_remove(root, e)? {
-            continue;
-        }
-        done.removed += 1;
-        changes.count()?;
+        remove(e, &mut done, &mut changes)?;
     }
     Ok(done)
 }
@@ -293,7 +318,7 @@ fn commit_write(
     if expected.is_none() {
         install_new(tmp, dest)?;
     } else {
-        crate::platform::retry_in_use(|| fs::rename(tmp, dest))
+        crate::platform::retry_in_use(|| crate::platform::rename_over(tmp, dest))
             .map_err(|x| in_use_or_failed("replace", dest, x))?;
     }
     if let Some(parent) = dest.parent() {
@@ -311,7 +336,7 @@ fn commit_remove(root: &Path, e: &Entry) -> Result<bool, DownError> {
         Some(h) if h == e.hash => {}
         Some(_) => return Err(changed_meanwhile(&e.path)),
     }
-    crate::platform::retry_in_use(|| fs::remove_file(&dest))
+    crate::platform::retry_in_use(|| crate::platform::remove_file(&dest))
         .map_err(|x| in_use_or_failed("remove", &dest, x))?;
     if let Some(parent) = dest.parent() {
         sync_dir(parent);

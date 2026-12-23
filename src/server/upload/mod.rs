@@ -255,7 +255,9 @@ enum Verdict {
 fn classify(rules: &IgnoreRules, raw: &str) -> Verdict {
     // The folders a snapshot and a folder sync never read (`ALWAYS_EXCLUDED_DIRS` there), so a synced
     // folder dropped here doesn't bring the copies its syncs set aside.
-    let junk = |c: &str| matches!(c, "__MACOSX" | ".stemma" | ".stemma-trash");
+    let junk = |c: &str| {
+        matches!(c, "__MACOSX" | ".stemma" | ".stemma-trash") || crate::ingest::is_system_folder(c)
+    };
     if raw.split('/').any(junk) || rules.is_path_ignored(raw) {
         return Verdict::Ignored;
     }

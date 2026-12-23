@@ -327,7 +327,7 @@ fn stage_copy(
     let linked = share && fs::hard_link(from, tmp).is_ok();
     if !linked {
         // Streamed by the OS; a copy-on-write clone where the filesystem has one (APFS, btrfs).
-        fs::copy(from, tmp)?;
+        crate::platform::copy_file(from, tmp)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

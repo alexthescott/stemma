@@ -2,7 +2,9 @@
 //! recomputed when one of them changes.
 
 use super::error::{ClientError, ClientResult};
-use crate::ingest::{component_to_nfc, validate_paths, windows_problem, IgnoreRules};
+use crate::ingest::{
+    component_to_nfc, is_system_folder, validate_paths, windows_problem, IgnoreRules,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -121,7 +123,8 @@ fn look_at(
     let is_dir = ft.is_dir();
     // Junk is judged on the raw name first: Finder's "Icon\r" must be skipped, not flagged.
     if rules.is_ignored(&display, is_dir)
-        || (is_dir && ALWAYS_EXCLUDED_DIRS.contains(&display.as_str()))
+        || (is_dir
+            && (ALWAYS_EXCLUDED_DIRS.contains(&display.as_str()) || is_system_folder(&display)))
     {
         out.ignored += 1;
         return Ok(None);
@@ -403,6 +406,24 @@ mod tests {
         );
         assert_eq!(s.ignored, 5 + usize::from(icon), "{:?}", s.warnings);
         assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    }
+
+    /// A project can be a whole drive: what the system keeps there is not part of it.
+    #[test]
+    fn the_systems_own_folders_on_a_drive_are_not_read() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "song.als", b"als");
+        for name in [
+            "$RECYCLE.BIN",
+            "System Volume Information",
+            ".Trashes",
+            "$Recycle.Bin",
+        ] {
+            write(d.path(), &format!("{name}/deleted.wav"), b"gone");
+        }
+        let s = scan(d.path(), &IgnoreRules::default()).unwrap();
+        assert_eq!(rels(&s), vec!["song.als"]);
+        assert!(s.dirs.is_empty() && s.warnings.is_empty(), "{s:?}");
     }
 
     #[test]

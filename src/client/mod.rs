@@ -366,7 +366,7 @@ fn not_signed_in_hint(server: &ServerUrl) -> String {
 pub fn link(req: LinkRequest, dir: &Path) -> CliResult {
     let creds = creds::load(dir)?;
     let (server, entry) = pick_server(&creds, req.server.as_deref())?;
-    let folder = crate::platform::canonicalize(&req.dir)
+    let folder = crate::platform::canonicalize(&crate::platform::typed_path(&req.dir))
         .map_err(|e| format!("cannot use {}: {e}", req.dir.display()))?;
     if !folder.is_dir() {
         return Err(format!("{} is not a folder", folder.display()).into());

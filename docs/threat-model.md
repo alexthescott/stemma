@@ -72,7 +72,8 @@ Done on every OS: the rules above, and owner-only files for the client's secrets
 (`platform::restrict_to_owner` on Windows, mode 600/700 elsewhere).
 
 ### Windows (worked on first)
-- [x] Node key and sign-in tokens get an owner-only ACL (`platform::win`).
+- [x] Node key and sign-in tokens get an ACL for this person only (`platform::win`): the file's owner and
+      their account by name, since in an administrator's terminal the owner is the Administrators group.
 - [ ] Say in `docs/hosting.md` how to put the store on a BitLocker volume (a USB drive uses
       BitLocker To Go) and how a locked drive looks to `stemma serve` (it must refuse to start, not
       create an empty store; check this).

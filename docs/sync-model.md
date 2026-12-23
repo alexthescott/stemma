@@ -238,6 +238,14 @@ interrupted apply is finished by planning again from the folder as it is. After 
 node's head, so what still differs is exactly what was kept of the folder's own work, ready to push as a normal fast-forward.
 A node host's own folders follow the same rules, through the same screens.
 
+#### A file that became a folder
+
+`stems` was one bounced file and is now a folder of stems, or the other way round. A name cannot be both, so here the usual order (new
+files in place first, removals after) is reversed for just those names: once everything is downloaded and checked, the synced files in the
+way are removed (or kept in `.stemma-trash/` by the usual rules), then the new ones go in (`src/client/down/swaps.rs`). Before anything
+changes, whatever else is in the way (a file no version has, an empty folder made here) stops the transfer by name; it is never removed
+to make room.
+
 #### A sync already running ("busy", not "wrong")
 
 One sync of a folder runs at a time (the folder lock, `src/client/lock.rs`). A second one that finds it held is **busy**, not

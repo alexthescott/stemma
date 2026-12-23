@@ -480,7 +480,8 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn secrets_are_only_readable_by_their_owner_on_windows() {
+    fn secrets_are_only_readable_by_this_person_on_windows() {
+        let me = std::env::var("USERNAME").unwrap().to_lowercase();
         let dir = tempfile::tempdir().unwrap();
         let cfg = dir.path().join("stemma");
         let mut c = Credentials::default();
@@ -491,8 +492,14 @@ mod tests {
         assert_eq!(load(&cfg).unwrap(), c);
         for p in [cfg.join("credentials.toml"), cfg.clone()] {
             let a = aces(&p);
-            assert_eq!(a.len(), 1, "exactly one entry, for the owner: {a:?}");
-            assert!(!a[0].contains("(I)"), "nothing inherited: {a:?}");
+            // Both are this person; why two: `platform::win::restrict_to_owner`.
+            assert_eq!(a.len(), 2, "the owner and this person: {a:?}");
+            assert!(a[0].starts_with("OWNER RIGHTS:"), "{a:?}");
+            assert!(a[1].to_lowercase().contains(&format!("\\{me}:")), "{a:?}");
+            assert!(
+                !a.iter().any(|e| e.contains("(I)")),
+                "nothing inherited: {a:?}"
+            );
         }
     }
 
