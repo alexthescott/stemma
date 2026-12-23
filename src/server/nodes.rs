@@ -22,25 +22,47 @@ use std::collections::HashMap;
 
 const KEEP_JOBS: usize = 60;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Job {
     peer: String,
     action: String,
-    state: &'static str,
-    result: Option<Value>,
-    error: Option<String>,
     started: u64,
-    finished: Option<u64>,
+    state: JobState,
+}
+
+#[derive(Clone, Debug)]
+enum JobState {
+    Running,
+    Done { result: Value, finished: u64 },
+    Failed { error: String, finished: u64 },
 }
 
 pub type Jobs = std::sync::Mutex<HashMap<String, Job>>;
 
 impl Job {
+    fn running(&self) -> bool {
+        matches!(self.state, JobState::Running)
+    }
+
+    /// `None` while it runs.
+    fn finished(&self) -> Option<u64> {
+        match self.state {
+            JobState::Running => None,
+            JobState::Done { finished, .. } | JobState::Failed { finished, .. } => Some(finished),
+        }
+    }
+
+    /// `NodeJob` in `src/web/ts/model.d.ts`.
     fn json(&self, id: &str) -> Value {
+        let (state, result, error) = match &self.state {
+            JobState::Running => ("running", None, None),
+            JobState::Done { result, .. } => ("done", Some(result), None),
+            JobState::Failed { error, .. } => ("failed", None, Some(error)),
+        };
         json!({
-            "id": id, "peer": self.peer, "action": self.action, "state": self.state,
-            "result": self.result, "error": self.error,
-            "started": self.started, "finished": self.finished,
+            "id": id, "peer": self.peer, "action": self.action, "state": state,
+            "result": result, "error": error,
+            "started": self.started, "finished": self.finished(),
         })
     }
 }
@@ -574,10 +596,7 @@ fn job_args(
 fn register_job(state: &AppState, peer: &str, action: &str) -> ApiResult<String> {
     let id = super::session::generate_token()[..16].to_owned();
     let mut jobs = state.0.jobs.lock_or_recover();
-    if jobs
-        .values()
-        .any(|j| j.peer == peer && j.state == "running")
-    {
+    if jobs.values().any(|j| j.peer == peer && j.running()) {
         return Err(ApiError::conflict(format!(
             "another transfer with {peer} is still running"
         )));
@@ -585,8 +604,7 @@ fn register_job(state: &AppState, peer: &str, action: &str) -> ApiResult<String>
     if jobs.len() >= KEEP_JOBS {
         let mut done: Vec<_> = jobs
             .iter()
-            .filter(|(_, j)| j.state != "running")
-            .map(|(k, j)| (j.finished.unwrap_or(0), k.clone()))
+            .filter_map(|(k, j)| Some((j.finished()?, k.clone())))
             .collect();
         done.sort();
         for (_, k) in done.into_iter().take(KEEP_JOBS / 2) {
@@ -598,9 +616,8 @@ fn register_job(state: &AppState, peer: &str, action: &str) -> ApiResult<String>
         Job {
             peer: peer.to_owned(),
             action: action.to_owned(),
-            state: "running",
             started: now(),
-            ..Default::default()
+            state: JobState::Running,
         },
     );
     Ok(id)
@@ -619,7 +636,7 @@ fn run_job_process(
     root: &std::path::Path,
     args: &[String],
     progress: &std::path::Path,
-) -> (Option<Value>, Option<String>) {
+) -> Result<Value, String> {
     let out = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
             .arg("--data-dir")
@@ -630,18 +647,13 @@ fn run_job_process(
             .output()
     });
     match out {
-        Ok(o) if o.status.success() => match last_json_line(&String::from_utf8_lossy(&o.stdout)) {
-            Some(v) => (Some(v), None),
-            None => (
-                None,
-                Some("the transfer finished but gave no result".to_owned()),
-            ),
-        },
+        Ok(o) if o.status.success() => last_json_line(&String::from_utf8_lossy(&o.stdout))
+            .ok_or_else(|| "the transfer finished but gave no result".to_owned()),
         Ok(o) => {
             let full = String::from_utf8_lossy(&o.stderr).trim().to_owned();
-            (None, Some(job_failure_reason(&full)))
+            Err(job_failure_reason(&full))
         }
-        Err(e) => (None, Some(e.to_string())),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -677,16 +689,17 @@ pub(super) fn register_test_job(state: &AppState, peer: &str, action: &str) -> S
 
 #[cfg(test)]
 pub(super) fn finish_test_job(state: &AppState, id: &str) {
-    finish_job(state, id, None, None);
+    finish_job(state, id, Ok(Value::Null));
 }
 
-fn finish_job(state: &AppState, id: &str, result: Option<Value>, error: Option<String>) {
+fn finish_job(state: &AppState, id: &str, outcome: Result<Value, String>) {
     let mut jobs = state.0.jobs.lock_or_recover();
     if let Some(j) = jobs.get_mut(id) {
-        j.state = if error.is_some() { "failed" } else { "done" };
-        j.result = result;
-        j.error = error;
-        j.finished = Some(now());
+        let finished = now();
+        j.state = match outcome {
+            Ok(result) => JobState::Done { result, finished },
+            Err(error) => JobState::Failed { error, finished },
+        };
     }
     drop(jobs);
     state.0.events.announce(super::events::Kind::Job);
@@ -712,7 +725,7 @@ pub async fn arriving(
         .jobs
         .lock_or_recover()
         .iter()
-        .filter(|(_, j)| j.state == "running" && j.action == "fetch")
+        .filter(|(_, j)| j.running() && j.action == "fetch")
         .map(|(id, j)| (id.clone(), j.peer.clone()))
         .collect();
     let paths: Vec<(String, std::path::PathBuf)> = running
@@ -766,24 +779,21 @@ fn run_job(state: &AppState, id: &str, what: &str, args: &[String]) -> Result<Va
     log_info!("nodes", "node job {id} ({what}) started");
     let progress = progress_path(state, id);
     let began = std::time::Instant::now();
-    let (result, error) = run_job_process(&state.0.data_root, args, &progress);
+    let outcome = run_job_process(&state.0.data_root, args, &progress);
     let _ = std::fs::remove_file(&progress);
     let took = began.elapsed().as_secs_f32();
-    match &error {
-        Some(e) => log_warn!(
+    match &outcome {
+        Err(e) => log_warn!(
             "nodes",
             "node job {id} ({what}) failed after {took:.1}s: {e}"
         ),
-        None => log_info!("nodes", "node job {id} ({what}) finished in {took:.1}s"),
+        Ok(_) => log_info!("nodes", "node job {id} ({what}) finished in {took:.1}s"),
     }
-    for note in result.iter().flat_map(skipped_notes) {
+    for note in outcome.iter().flat_map(skipped_notes) {
         log_warn!("nodes", "node job {id} ({what}): {note}");
     }
-    finish_job(state, id, result.clone(), error.clone());
-    match error {
-        Some(e) => Err(e),
-        None => Ok(result.unwrap_or(Value::Null)),
-    }
+    finish_job(state, id, outcome.clone());
+    outcome
 }
 
 /// What a pull left out while still succeeding (`pull_report_json`), one sentence each.
@@ -865,6 +875,47 @@ mod job_failure_reason_tests {
 #[cfg(test)]
 mod job_args_tests {
     use super::{fetch_from, finish_job, job_args, last_json_line, register_job, skipped_notes};
+    use crate::locks::LockOrRecover;
+    use serde_json::{json, Value};
+
+    /// The page reads every one of these keys (`NodeJob` in `src/web/ts/model.d.ts`).
+    #[test]
+    fn a_job_reads_the_same_while_it_runs_when_done_and_when_failed() {
+        let e = crate::server::tests::env();
+        let ended = |peer: &str, outcome: Option<Result<Value, String>>| {
+            let id = register_job(&e.state, peer, "fetch").unwrap();
+            if let Some(outcome) = outcome {
+                finish_job(&e.state, &id, outcome);
+            }
+            let got = e.state.0.jobs.lock_or_recover()[&id].json(&id);
+            let (started, finished) = (got["started"].clone(), got["finished"].clone());
+            assert!(started.is_u64(), "{got}");
+            (got, id, started, finished)
+        };
+
+        let (got, id, started, _) = ended("ann", None);
+        let want = json!({
+            "id": id, "peer": "ann", "action": "fetch", "state": "running",
+            "result": null, "error": null, "started": started, "finished": null,
+        });
+        assert_eq!(got, want);
+
+        let (got, id, started, finished) = ended("bob", Some(Ok(json!({ "projects": [] }))));
+        assert!(finished.is_u64(), "{got}");
+        let want = json!({
+            "id": id, "peer": "bob", "action": "fetch", "state": "done",
+            "result": { "projects": [] }, "error": null, "started": started, "finished": finished,
+        });
+        assert_eq!(got, want);
+
+        let (got, id, started, finished) = ended("cee", Some(Err("no route".to_owned())));
+        assert!(finished.is_u64(), "{got}");
+        let want = json!({
+            "id": id, "peer": "cee", "action": "fetch", "state": "failed",
+            "result": null, "error": "no route", "started": started, "finished": finished,
+        });
+        assert_eq!(got, want);
+    }
 
     /// "Sync now" goes through the same list as the nodes page, so the two never pull at once.
     #[tokio::test]
@@ -879,7 +930,7 @@ mod job_args_tests {
             refused.unwrap_err(),
             "another transfer with alice is still running"
         );
-        finish_job(&e.state, &id, None, None);
+        finish_job(&e.state, &id, Ok(Value::Null));
         assert!(register_job(&e.state, "alice", "fetch").is_ok());
     }
 
