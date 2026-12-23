@@ -35,6 +35,18 @@ ingest (walk, NFC,        db (SQLite,         |  (ffmpeg, image)    |
 | `platform` | What differs between operating systems: paths, the clock, fsync of folders. |
 | `cli` | clap commands; thin. |
 
+### Types that rule out mix-ups
+
+- `UserId` and `ProjectId` (`src/repo/ids.rs`) are read from the database, never made from a bare number: there is
+  no `From<i64>`, and a test fails to compile if one is added. An account's number on its home node is a `HomeUser`,
+  which is not a `UserId` here.
+- `PubKey` (`src/identity/mod.rs`) is the 64 hex digits a node is known by: its Ed25519 key or, once bound, its id.
+  Text from another node is checked where it becomes one.
+- `Session.auth` is a browser with a CSRF token, or an API token with its id. A route for browsers only calls
+  `require_browser`.
+- Deleting or purging a project takes a `Confirmed` (`src/repo/confirmed.rs`), made only by comparing the name the
+  person gave with the project's.
+
 ## Data model
 
 * A chunk is raw bytes, `id = blake3(bytes)`. Files < 256 KiB are one chunk; an empty file has zero chunks.
