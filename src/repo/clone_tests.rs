@@ -100,8 +100,12 @@ fn gc_and_project_deletion_free_a_clone_only_when_nothing_reaches_it() {
     gc_execute(&r, &plan).unwrap();
     assert_eq!(file_objects(&d.path().join("store")), 2);
 
-    r.delete_project_and_reclaim(pid, &HashSet::new(), Duration::ZERO)
-        .unwrap();
+    r.delete_project_and_reclaim(
+        crate::repo::Confirmed::for_test(pid),
+        &HashSet::new(),
+        Duration::ZERO,
+    )
+    .unwrap();
     assert_eq!(
         file_objects(&d.path().join("store")),
         0,

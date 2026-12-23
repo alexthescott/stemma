@@ -3,6 +3,7 @@ mod archive;
 mod avatars;
 mod backup;
 mod checkout;
+mod confirmed;
 mod covers;
 mod datadir;
 mod delete;
@@ -39,6 +40,7 @@ mod webauthn;
 pub use access::{Access, Claim, Who};
 pub use backup::{backup, promote as promote_copy, BackupOptions, MARKER as BACKUP_MARKER};
 pub use checkout::checkout;
+pub use confirmed::Confirmed;
 #[cfg(test)]
 pub(crate) use covers::test_png;
 pub use covers::{Picture, PictureMerge, MAX_COVER_BYTES, MAX_PICTURE_COVER_BYTES};

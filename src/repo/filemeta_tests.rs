@@ -290,7 +290,8 @@ fn removing_a_user_or_a_project_keeps_the_database_consistent() {
     r.remove_user("sam").unwrap();
     assert_eq!(note_texts(&r, p), ["hello"], "shared notes stay");
     assert_eq!(r.note_author(p, &n.id).unwrap(), Some(None));
-    r.delete_project(p).unwrap();
+    r.delete_project(crate::repo::Confirmed::for_test(p))
+        .unwrap();
     let q = r.create_project("a").unwrap();
     assert_eq!(r.file_meta_export(q).unwrap(), MetaSet::default());
 }
@@ -320,8 +321,13 @@ fn purging_a_file_erases_its_metadata_as_tombstones() {
         r.set_favorite(p, alex, f, true).unwrap();
         r.add_listen(p, f).unwrap();
     }
-    r.purge(p, &["secret.wav".into()], &HashSet::new(), Duration::ZERO)
-        .unwrap();
+    r.purge(
+        crate::repo::Confirmed::for_test(p),
+        &["secret.wav".into()],
+        &HashSet::new(),
+        Duration::ZERO,
+    )
+    .unwrap();
     let v = r.file_meta_view(p, alex).unwrap();
     assert_eq!(v.labels.iter().map(|l| l.hash).collect::<Vec<_>>(), [keep]);
     assert_eq!(

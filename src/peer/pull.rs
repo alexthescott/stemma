@@ -2189,7 +2189,7 @@ mod tests {
             let mut a = src.repo.lock().unwrap();
             let apid = src.pid(&a);
             a.purge(
-                apid,
+                crate::repo::Confirmed::for_test(apid),
                 &["notes.txt".to_owned()],
                 &HashSet::new(),
                 std::time::Duration::from_secs(0),

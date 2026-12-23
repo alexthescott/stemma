@@ -1144,7 +1144,7 @@ mod tests {
         let old = w.alex.line_head(w.alex_pid, "main").unwrap().unwrap();
         w.alex
             .purge(
-                w.alex_pid,
+                crate::repo::Confirmed::for_test(w.alex_pid),
                 &["notes.txt".to_owned()],
                 &HashSet::new(),
                 std::time::Duration::from_secs(0),

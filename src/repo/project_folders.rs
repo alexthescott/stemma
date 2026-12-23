@@ -305,7 +305,8 @@ mod tests {
         assert_empty!(r.project_folders(sam).unwrap());
 
         r.archive_project(p).unwrap();
-        r.delete_project(p).unwrap();
+        r.delete_project(crate::repo::Confirmed::for_test(p))
+            .unwrap();
         assert_empty!(r.project_folder_placements(alex).unwrap());
         assert_eq!(names(&r, alex), ["g"]);
     }

@@ -94,13 +94,13 @@ pub async fn delete_project(
     let (plan, freed) = state
         .with_repo(move |r| {
             let pid = r.require_incl_archived(&project, sess.who(), Access::Owner)?;
-            if q.confirm.as_deref() != Some(project.as_str()) {
-                return Err(crate::repo::RepoError::Invalid(
-                    "type the project's name to confirm deleting it".into(),
-                ));
-            }
+            let sure = r.confirm(
+                pid,
+                q.confirm.as_deref(),
+                "type the project's name to confirm deleting it",
+            )?;
             let protect = waiting_chunks(&st);
-            let out = r.delete_project_and_reclaim(pid, &protect, RECLAIM_GRACE)?;
+            let out = r.delete_project_and_reclaim(sure, &protect, RECLAIM_GRACE)?;
             drop_previews(&st, r, &out.1.unreferenced_files);
             Ok(out)
         })
@@ -232,12 +232,12 @@ pub async fn purge_history(
                 let plan = r.plan_purge(pid, &body.paths, &protect)?;
                 return Ok(json!({ "dry_run": true, "plan": describe(&plan) }));
             }
-            if body.confirm.as_deref() != Some(project.as_str()) {
-                return Err(crate::repo::RepoError::Invalid(
-                    "type the project's name to confirm erasing these files from its history".into(),
-                ));
-            }
-            let (plan, done) = r.purge(pid, &body.paths, &protect, RECLAIM_GRACE)?;
+            let sure = r.confirm(
+                pid,
+                body.confirm.as_deref(),
+                "type the project's name to confirm erasing these files from its history",
+            )?;
+            let (plan, done) = r.purge(sure, &body.paths, &protect, RECLAIM_GRACE)?;
             drop_previews(&st, r, &done.unreferenced_files);
             Ok(json!({
                 "dry_run": false,

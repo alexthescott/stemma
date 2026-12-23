@@ -4,7 +4,7 @@
 //! [`Repo::plan_purge`] writes nothing; [`Repo::purge`] applies exactly that plan.
 //! Why: docs/decisions/2026-11-30-repo-history-purge.md.
 
-use super::{hash_col, insert_snapshot, ProjectId, Repo, RepoError, Result};
+use super::{hash_col, insert_snapshot, Confirmed, ProjectId, Repo, RepoError, Result};
 use crate::db::{to_sql_int, QueryAll};
 use crate::ingest::normalize_relative;
 use crate::model::{Hash, Manifest, ManifestEntry, Snapshot};
@@ -229,7 +229,7 @@ impl Repo {
         Ok(plan)
     }
 
-    fn purge_project_name(&self, project: ProjectId) -> Result<String> {
+    pub(super) fn purge_project_name(&self, project: ProjectId) -> Result<String> {
         self.conn
             .query_row("SELECT name FROM projects WHERE id = ?1", [project], |r| {
                 r.get(0)
@@ -531,11 +531,12 @@ impl Repo {
     /// onto them, removes the old versions and frees what nothing else needs.
     pub fn purge(
         &mut self,
-        project: ProjectId,
+        confirmed: Confirmed,
         raw_patterns: &[String],
         protect: &HashSet<Hash>,
         grace: Duration,
     ) -> Result<(PurgePlan, Purged)> {
+        let project = confirmed.project();
         let plan = self.plan_purge(project, raw_patterns, protect)?;
         if plan.is_empty() {
             return Err(RepoError::NotFound(

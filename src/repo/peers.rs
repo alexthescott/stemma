@@ -622,8 +622,12 @@ mod tests {
         r.allow_push("bob", "album").unwrap();
         r.allow_peer("bob", "album").unwrap();
         let guard = std::collections::HashSet::new();
-        r.delete_project_and_reclaim(pid, &guard, std::time::Duration::from_secs(0))
-            .unwrap();
+        r.delete_project_and_reclaim(
+            crate::repo::Confirmed::for_test(pid),
+            &guard,
+            std::time::Duration::from_secs(0),
+        )
+        .unwrap();
         assert_eq!(r.peer_activity(p.id).unwrap(), []);
         assert_eq!(r.peer_push_projects(p.id).unwrap(), []);
         assert_eq!(r.peer_projects(p.id).unwrap(), []);

@@ -254,11 +254,12 @@ fn project_command(repo: &mut Repo, command: ProjectCommand) -> CliResult {
     Ok(())
 }
 
-/// `project delete`: a dry run unless `yes`.
+/// `project delete`: a dry run unless `yes`, which confirms the name on the command line.
 fn delete_project(repo: &mut Repo, name: &str, yes: bool) -> CliResult {
     let pid = repo.project_id(name)?;
     let plan = if yes {
-        repo.delete_project(pid)?
+        let sure = repo.confirm(pid, Some(name), "that is not the project's name")?;
+        repo.delete_project(sure)?
     } else {
         repo.plan_delete_project(pid)?
     };

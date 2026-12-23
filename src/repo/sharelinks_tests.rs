@@ -98,6 +98,7 @@ fn deleting_a_project_removes_its_links() {
     let (p, snap) = project_with_a_version(&mut r);
     r.set_share_links(p, true).unwrap();
     r.create_share_link(p, &new(snap, "t", 5000)).unwrap();
-    r.delete_project(p).unwrap();
+    r.delete_project(crate::repo::Confirmed::for_test(p))
+        .unwrap();
     assert!(r.share_link_by_token("t").unwrap().is_none());
 }

@@ -2,7 +2,7 @@
 //! project still reaches are re-homed, not deleted:
 //! docs/decisions/2026-11-30-repo-project-deletion.md.
 
-use super::{ProjectId, Repo, Result};
+use super::{Confirmed, ProjectId, Repo, Result};
 use crate::db::QueryAll;
 use crate::model::Hash;
 use rusqlite::params;
@@ -69,7 +69,8 @@ impl Repo {
     }
 
     /// Deletes the project in one transaction.
-    pub fn delete_project(&mut self, project: ProjectId) -> Result<DeletePlan> {
+    pub fn delete_project(&mut self, confirmed: Confirmed) -> Result<DeletePlan> {
+        let project = confirmed.project();
         let plan = self.plan_delete_project(project)?;
         let keep: BTreeSet<&str> = plan.rehome.iter().map(|(s, _)| s.as_str()).collect();
         let tx = self.conn.transaction()?;
@@ -123,11 +124,11 @@ impl Repo {
     /// if a remaining manifest can't be read.
     pub fn delete_project_and_reclaim(
         &mut self,
-        project: ProjectId,
+        confirmed: Confirmed,
         protect: &HashSet<Hash>,
         grace: Duration,
     ) -> Result<(DeletePlan, Reclaimed)> {
-        let plan = self.plan_delete_project(project)?;
+        let plan = self.plan_delete_project(confirmed.project())?;
         let keep: BTreeSet<&str> = plan.rehome.iter().map(|(s, _)| s.as_str()).collect();
         let mut candidates: BTreeSet<Hash> = BTreeSet::new();
         let mut files: BTreeSet<Hash> = BTreeSet::new();
@@ -152,7 +153,7 @@ impl Repo {
                 Err(_) => unreadable = true,
             }
         }
-        let plan = self.delete_project(project)?;
+        let plan = self.delete_project(confirmed)?;
 
         let mut report = Reclaimed {
             incomplete: unreadable,

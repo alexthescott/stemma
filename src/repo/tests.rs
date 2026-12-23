@@ -8,6 +8,7 @@ use crate::repo::testkit::{age_object, by, commit_files};
 use crate::repo::tokens::MAX_TOKENS_PER_USER;
 use crate::repo::verify::Issue;
 use crate::repo::AutoKind;
+use crate::repo::Confirmed;
 use crate::repo::UserId;
 use crate::store::ingest_reader;
 use std::sync::Arc;
@@ -1712,7 +1713,7 @@ fn deleting_a_project_removes_its_history_but_never_touches_objects() {
     assert_eq!(plan.snapshots_removed, 1);
     assert_eq!(r.projects().unwrap().len(), 2);
 
-    let done = r.delete_project(p).unwrap();
+    let done = r.delete_project(Confirmed::for_test(p)).unwrap();
     assert_eq!(done, plan, "the plan is what happens");
     assert!(r.project_id("album").is_err());
     assert_eq!(r.projects().unwrap().len(), 1);
@@ -1749,7 +1750,7 @@ fn deleting_the_origin_keeps_every_fork_whole() {
     let sb = r.commit(b, MAIN_LINE, &mb, by("Bea", "b adds")).unwrap();
     let c = r.fork_project(b, &sb.to_hex(), "fork-c").unwrap();
 
-    let plan = r.delete_project(a).unwrap();
+    let plan = r.delete_project(Confirmed::for_test(a)).unwrap();
     assert_eq!(plan.snapshots_kept, 2, "s1 and s2 are history of the forks");
     assert_eq!(plan.snapshots_removed, 1, "only the unforked 'three' goes");
 
@@ -1769,9 +1770,9 @@ fn deleting_the_origin_keeps_every_fork_whole() {
     }
     assert!(chunk_ids(&r, &m3).iter().any(|c| garbage.contains(c)));
 
-    r.delete_project(b).unwrap();
+    r.delete_project(Confirmed::for_test(b)).unwrap();
     assert_eq!(r.log(c, MAIN_LINE).unwrap().len(), 3);
-    r.delete_project(c).unwrap();
+    r.delete_project(Confirmed::for_test(c)).unwrap();
     assert_empty!(r.projects().unwrap());
     r.create_project("origin").unwrap();
 }
@@ -1783,7 +1784,7 @@ fn deleting_a_fork_leaves_its_origin_alone() {
     let m = manifest(&r, &[("a.txt", b"x")]);
     let s = r.commit(a, MAIN_LINE, &m, by("Alex", "one")).unwrap();
     let f = r.fork_project(a, &s.to_hex(), "fork").unwrap();
-    let plan = r.delete_project(f).unwrap();
+    let plan = r.delete_project(Confirmed::for_test(f)).unwrap();
     assert_eq!((plan.snapshots_removed, plan.snapshots_kept), (0, 0));
     assert_eq!(r.log(a, MAIN_LINE).unwrap().len(), 1);
     assert!(verify(&r, None).unwrap().is_ok());
@@ -1793,9 +1794,12 @@ fn deleting_a_fork_leaves_its_origin_alone() {
 fn deleting_an_empty_or_unknown_project() {
     let (_d, mut r) = repo();
     let p = r.create_project("empty").unwrap();
-    let plan = r.delete_project(p).unwrap();
+    let plan = r.delete_project(Confirmed::for_test(p)).unwrap();
     assert_eq!((plan.snapshots_removed, plan.snapshots_kept), (0, 0));
-    assert!(matches!(r.delete_project(p), Err(RepoError::NotFound(_))));
+    assert!(matches!(
+        r.delete_project(Confirmed::for_test(p)),
+        Err(RepoError::NotFound(_))
+    ));
 }
 
 #[test]
@@ -1935,7 +1939,7 @@ fn permanent_delete_frees_only_what_nothing_else_reaches() {
     r.commit(live, MAIN_LINE, &m2, by("Alex", "kept")).unwrap();
 
     let (plan, freed) = r
-        .delete_project_and_reclaim(p, &Default::default(), Duration::ZERO)
+        .delete_project_and_reclaim(Confirmed::for_test(p), &Default::default(), Duration::ZERO)
         .unwrap();
     assert_eq!(plan.snapshots_removed, 1);
     assert!(freed.objects_removed > 0 && freed.bytes_freed > 0);
@@ -1968,7 +1972,7 @@ fn permanent_delete_keeps_what_an_archived_project_or_a_staged_upload_needs() {
     r.archive_project(old).unwrap();
     let staged: std::collections::HashSet<Hash> = manifest_chunks(&r, &m1, "c.txt");
 
-    r.delete_project_and_reclaim(p, &staged, Duration::ZERO)
+    r.delete_project_and_reclaim(Confirmed::for_test(p), &staged, Duration::ZERO)
         .unwrap();
     for c in chunk_ids(&r, &m2).into_iter().chain(staged) {
         assert!(r.blobs().has(&c).unwrap());
@@ -1983,7 +1987,11 @@ fn permanent_delete_leaves_young_objects_for_gc() {
     let m = manifest(&r, &[("a.txt", b"fresh")]);
     r.commit(p, MAIN_LINE, &m, by("Alex", "first")).unwrap();
     let (_, freed) = r
-        .delete_project_and_reclaim(p, &Default::default(), Duration::from_secs(3600))
+        .delete_project_and_reclaim(
+            Confirmed::for_test(p),
+            &Default::default(),
+            Duration::from_secs(3600),
+        )
         .unwrap();
     assert_eq!(freed.objects_removed, 0);
     assert!(freed.too_young > 0);
@@ -2056,7 +2064,12 @@ fn purge_erases_paths_from_every_version_and_frees_only_their_files() {
     assert!(secret.iter().all(|c| r.blobs().has(c).unwrap()));
 
     let (done_plan, done) = r
-        .purge(p, &["dir/".into()], &no_protect(), Duration::ZERO)
+        .purge(
+            Confirmed::for_test(p),
+            &["dir/".into()],
+            &no_protect(),
+            Duration::ZERO,
+        )
         .unwrap();
     assert_eq!(done_plan.versions_rewritten, plan.versions_rewritten);
     assert_eq!(done.objects_removed, plan.objects_freed);
@@ -2154,8 +2167,13 @@ fn purge_keeps_chunks_a_rewritten_but_unchanged_version_still_uses() {
     r.commit(p, MAIN_LINE, &m2, by("Alex", "two")).unwrap();
     let shared = manifest_chunks(&r, &m2, "copy.wav");
 
-    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
-        .unwrap();
+    r.purge(
+        Confirmed::for_test(p),
+        &["dir".into()],
+        &no_protect(),
+        Duration::ZERO,
+    )
+    .unwrap();
 
     let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
     assert_eq!(paths_of(&r, &head), ["a.txt", "copy.wav"]);
@@ -2190,15 +2208,25 @@ fn purge_matches_whole_path_components_only() {
         ],
     );
     r.commit(p, MAIN_LINE, &m, by("Alex", "v")).unwrap();
-    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
-        .unwrap();
+    r.purge(
+        Confirmed::for_test(p),
+        &["dir".into()],
+        &no_protect(),
+        Duration::ZERO,
+    )
+    .unwrap();
     let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
     assert_eq!(
         paths_of(&r, &head),
         ["dir.txt", "dir2/y.txt", "directory.txt"]
     );
-    r.purge(p, &["dir.txt".into()], &no_protect(), Duration::ZERO)
-        .unwrap();
+    r.purge(
+        Confirmed::for_test(p),
+        &["dir.txt".into()],
+        &no_protect(),
+        Duration::ZERO,
+    )
+    .unwrap();
     let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
     assert_eq!(paths_of(&r, &head), ["dir2/y.txt", "directory.txt"]);
 }
@@ -2210,15 +2238,27 @@ fn purge_rejects_bad_input_and_does_nothing_when_nothing_matches() {
     for bad in ["", "/", "  ", "../x", "a/../b"] {
         assert!(
             matches!(
-                r.purge(p, &[bad.into()], &no_protect(), Duration::ZERO),
+                r.purge(
+                    Confirmed::for_test(p),
+                    &[bad.into()],
+                    &no_protect(),
+                    Duration::ZERO
+                ),
                 Err(RepoError::Invalid(_))
             ),
             "{bad:?}"
         );
     }
-    assert!(r.purge(p, &[], &no_protect(), Duration::ZERO).is_err());
+    assert!(r
+        .purge(Confirmed::for_test(p), &[], &no_protect(), Duration::ZERO)
+        .is_err());
     assert!(matches!(
-        r.purge(p, &["nope".into()], &no_protect(), Duration::ZERO),
+        r.purge(
+            Confirmed::for_test(p),
+            &["nope".into()],
+            &no_protect(),
+            Duration::ZERO
+        ),
         Err(RepoError::NotFound(_))
     ));
     assert!(r
@@ -2244,8 +2284,13 @@ fn purge_leaves_a_fork_alone_and_says_who_still_holds_the_files() {
     assert_eq!(plan.held_by_projects, ["album-fork"]);
     // Only the origin's own old version objects can go; the fork still reaches the files.
     assert!(plan.bytes_freed < 1000);
-    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
-        .unwrap();
+    r.purge(
+        Confirmed::for_test(p),
+        &["dir".into()],
+        &no_protect(),
+        Duration::ZERO,
+    )
+    .unwrap();
 
     assert_eq!(r.line_head(fork, MAIN_LINE).unwrap(), Some(fork_head));
     assert!(paths_of(&r, &fork_head).contains(&"dir/b.wav".to_string()));
@@ -2254,7 +2299,12 @@ fn purge_leaves_a_fork_alone_and_says_who_still_holds_the_files() {
     let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
     assert!(!paths_of(&r, &head).iter().any(|x| x.starts_with("dir/")));
     let (_, done) = r
-        .purge(fork, &["dir".into()], &no_protect(), Duration::ZERO)
+        .purge(
+            Confirmed::for_test(fork),
+            &["dir".into()],
+            &no_protect(),
+            Duration::ZERO,
+        )
         .unwrap();
     assert!(done.bytes_freed > 0);
     assert!(secret.iter().all(|c| !r.blobs().has(c).unwrap()));
@@ -2273,8 +2323,13 @@ fn purge_never_rewrites_a_mirrored_line() {
         .unwrap();
     let plan = r.plan_purge(p, &["dir".into()], &no_protect()).unwrap();
     assert_eq!(plan.held_by_mirror_lines, ["bob-mirror"]);
-    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
-        .unwrap();
+    r.purge(
+        Confirmed::for_test(p),
+        &["dir".into()],
+        &no_protect(),
+        Duration::ZERO,
+    )
+    .unwrap();
     assert_eq!(
         r.line_head(p, "bob-mirror").unwrap(),
         Some(v2),
@@ -2316,8 +2371,13 @@ fn purge_rewrites_every_line_and_merge_parents() {
 
     let plan = r.plan_purge(p, &["dir".into()], &no_protect()).unwrap();
     assert_eq!(plan.lines_updated, 2);
-    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
-        .unwrap();
+    r.purge(
+        Confirmed::for_test(p),
+        &["dir".into()],
+        &no_protect(),
+        Duration::ZERO,
+    )
+    .unwrap();
     let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
     let side_head = r.line_head(p, "side").unwrap().unwrap();
     assert_ne!(head, merged);
@@ -2338,7 +2398,12 @@ fn purge_keeps_protected_and_recent_objects() {
     let staged = manifest_chunks(&r, &m2, "dir/b.wav");
     let other = manifest_chunks(&r, &m2, "dir/sub/d.wav");
     let (plan, done) = r
-        .purge(p, &["dir".into()], &staged, Duration::ZERO)
+        .purge(
+            Confirmed::for_test(p),
+            &["dir".into()],
+            &staged,
+            Duration::ZERO,
+        )
         .unwrap();
     assert!(
         staged.iter().all(|c| r.blobs().has(c).unwrap()),
@@ -2352,7 +2417,7 @@ fn purge_keeps_protected_and_recent_objects() {
     let recent = manifest_chunks(&r2, &m, "dir/b.wav");
     let (_, done) = r2
         .purge(
-            p2,
+            Confirmed::for_test(p2),
             &["dir".into()],
             &no_protect(),
             Duration::from_secs(3600),
@@ -2380,8 +2445,13 @@ fn purge_keeps_a_chunk_that_a_kept_file_shares() {
     );
     r.commit(p, MAIN_LINE, &m, by("Alex", "v")).unwrap();
     let shared = manifest_chunks(&r, &m, "drop/same.wav");
-    r.purge(p, &["drop".into()], &no_protect(), Duration::ZERO)
-        .unwrap();
+    r.purge(
+        Confirmed::for_test(p),
+        &["drop".into()],
+        &no_protect(),
+        Duration::ZERO,
+    )
+    .unwrap();
     assert!(shared.iter().all(|c| r.blobs().has(c).unwrap()));
     let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
     assert_eq!(paths_of(&r, &head), ["keep/same.wav"]);
@@ -2910,7 +2980,7 @@ fn gc_refuses_when_an_indexed_snapshot_object_is_missing() {
 fn deleting_a_project_frees_nothing_while_another_projects_history_is_unreadable() {
     let (_d, mut r, p, all) = shared_with_a_damaged_neighbour();
     let (plan, freed) = r
-        .delete_project_and_reclaim(p, &Default::default(), Duration::ZERO)
+        .delete_project_and_reclaim(Confirmed::for_test(p), &Default::default(), Duration::ZERO)
         .unwrap();
     assert_eq!(plan.snapshots_removed, 1, "the delete itself goes ahead");
     assert!(freed.skipped.is_some(), "{freed:?}");
@@ -2925,7 +2995,12 @@ fn a_purge_refuses_while_another_projects_history_is_unreadable() {
     let (_d, mut r, p, all) = shared_with_a_damaged_neighbour();
     let head = r.line_head(p, MAIN_LINE).unwrap();
     let err = r
-        .purge(p, &["b.txt".into()], &no_protect(), Duration::ZERO)
+        .purge(
+            Confirmed::for_test(p),
+            &["b.txt".into()],
+            &no_protect(),
+            Duration::ZERO,
+        )
         .unwrap_err();
     assert!(err.to_string().contains("refusing to purge"), "{err}");
     assert_eq!(
@@ -3027,7 +3102,7 @@ fn a_project_whose_files_were_played_can_be_deleted() {
     let p = r.create_project("album").unwrap();
     commit_files(&mut r, p, MAIN_LINE, &[("take.wav", b"sound")]);
     r.add_listen(p, &Hash::of(b"sound")).unwrap();
-    r.delete_project(p).unwrap();
+    r.delete_project(Confirmed::for_test(p)).unwrap();
     assert_empty!(r.projects().unwrap());
 }
 
@@ -3064,7 +3139,7 @@ fn permanent_delete_names_the_contents_nothing_holds_any_more() {
     let live = r.create_project("live").unwrap();
     commit_files(&mut r, live, MAIN_LINE, &[("b", b"both")]);
     let (_, freed) = r
-        .delete_project_and_reclaim(p, &no_protect(), Duration::ZERO)
+        .delete_project_and_reclaim(Confirmed::for_test(p), &no_protect(), Duration::ZERO)
         .unwrap();
     assert_eq!(freed.unreferenced_files, [Hash::of(b"mine")]);
 }
