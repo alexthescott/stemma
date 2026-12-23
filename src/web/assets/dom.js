@@ -1,3 +1,4 @@
+import { errorText } from './util.js';
 export function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -125,4 +126,22 @@ export function keepFocusIn(layer) {
             (e.shiftKey ? last : stops[0]).focus();
         }
     });
+}
+export async function act(btn, errBox, work) {
+    const held = document.activeElement === btn;
+    let failed = false;
+    btn.disabled = true;
+    errBox.textContent = '';
+    try {
+        await work();
+    }
+    catch (e) {
+        failed = true;
+        errBox.textContent = errorText(e);
+    }
+    finally {
+        btn.disabled = false;
+    }
+    if (failed && held && document.activeElement === document.body)
+        btn.focus();
 }

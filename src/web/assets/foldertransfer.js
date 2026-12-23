@@ -1,7 +1,7 @@
-import { h, clear, windowBox, fmtBytes, fmtDuration, plural, fmtTime } from './dom.js';
+import { h, clear, windowBox, fmtBytes, fmtDuration, plural, fmtTime, act } from './dom.js';
 import { get, post } from './api.js';
 import { FormError, poll } from './util.js';
-import { act, sameDir } from './folderkit.js';
+import { sameDir } from './folderkit.js';
 export function interruptedText(i) {
     if (!i.files_total)
         return 'nothing had moved yet.';

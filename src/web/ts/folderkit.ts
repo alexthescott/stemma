@@ -49,12 +49,6 @@ export const stateLabel = (state: string) => STATE[state] || state;
 
 export const tag = (state: string) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);
 
-export async function act(btn: HTMLButtonElement, errBox: HTMLElement, work: () => Promise<unknown>) {
-  btn.disabled = true;
-  errBox.textContent = '';
-  try { await work(); } catch (e) { errBox.textContent = errorText(e); } finally { btn.disabled = false; }
-}
-
 // Whether a transfer that just failed left something to carry on from.
 export const wasCutOff = (dir: string) => get<FolderDetail>(`/api/local/folder?dir=${enc(dir)}`).then((f) => !!f.interrupted, () => false);
 

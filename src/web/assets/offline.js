@@ -1,4 +1,4 @@
-import { h, fmtBytes } from './dom.js';
+import { h, fmtBytes, act } from './dom.js';
 import { raw, urls } from './api.js';
 import { instance } from './instance.js';
 import { fetchPreview } from './previews.js';
@@ -180,8 +180,7 @@ export function keepProjectButton(project, tree) {
     const note = h('span', { class: 'muted keep-note', role: 'status' });
     const btn = h('button', { type: 'button', class: 'button keep-project' }, 'keep audio offline');
     btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        try {
+        await act(btn, note, async () => {
             const have = new Set((await keptTracks(project)).map((t) => t.hash));
             let done = 0;
             for (const e of audio) {
@@ -197,13 +196,7 @@ export function keepProjectButton(project, tree) {
                 done++;
             }
             note.textContent = `${audio.length} kept`;
-        }
-        catch (e) {
-            note.textContent = errorText(e);
-        }
-        finally {
-            btn.disabled = false;
-        }
+        });
     });
     return h('span', { class: 'keep-box' }, btn, note);
 }

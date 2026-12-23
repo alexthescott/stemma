@@ -1,8 +1,8 @@
-import { h, clear, windowBox, fmtBytes, basename, plural, fmtTime } from './dom.js';
+import { h, clear, windowBox, fmtBytes, basename, plural, fmtTime, act } from './dom.js';
 import { ApiError, get, post } from './api.js';
 import { enc, errorText } from './util.js';
 import type { ApplyDone, ApplyPlan, FolderBusy, FolderDetail, LocalActivity, PlanConflict, PlanFolders, PlanItem } from './model.js';
-import { act, sameDir, stateLabel, wasCutOff } from './folderkit.js';
+import { sameDir, stateLabel, wasCutOff } from './folderkit.js';
 import type { Choices, OnChoose } from './folderkit.js';
 import { activityBand, folderProgress } from './foldertransfer.js';
 

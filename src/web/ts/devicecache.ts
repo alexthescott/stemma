@@ -1,8 +1,8 @@
 // The service worker (sw.ts) fills these caches; the page may read and empty them (same origin).
 // iOS reports only rough totals, so the sizes are estimates.
 
-import { h, windowBox, fmtBytes, plural } from './dom.js';
-import { errorText } from './util.js';
+import { h, windowBox, fmtBytes, plural, act } from './dom.js';
+
 import { keptTracks, removeKept } from './offline.js';
 
 const PREFIX = 'stemma-';
@@ -71,9 +71,7 @@ export async function deviceCacheWindow(refresh: () => void) {
   const err = h('p', { class: 'error', role: 'alert' });
   const clearing = async (btn: HTMLButtonElement, group: Group | null, question: string) => {
     if (!confirm(question)) return;
-    btn.disabled = true;
-    err.textContent = '';
-    try { await clearGroup(group); refresh(); } catch (e) { btn.disabled = false; err.textContent = errorText(e); }
+    await act(btn, err, async () => { await clearGroup(group); refresh(); });
   };
   const files = GROUPS.reduce((n, [g]) => n + totals[g].files, 0);
   const bytes = GROUPS.reduce((n, [g]) => n + totals[g].bytes, 0);
@@ -100,8 +98,7 @@ export async function deviceCacheWindow(refresh: () => void) {
     const btn: HTMLButtonElement = h('button', { class: 'button small', type: 'button', 'aria-label': `Remove the tracks kept offline for ${project}`,
       onclick: async () => {
         if (!confirm(`remove ${plural(p.files, 'track')} kept offline for ${project} (${fmtBytes(p.bytes)})? they stream from the node again.`)) return;
-        btn.disabled = true;
-        try { await removeKept(project); refresh(); } catch (e) { btn.disabled = false; err.textContent = errorText(e); }
+        await act(btn, err, async () => { await removeKept(project); refresh(); });
       } }, 'remove…');
     return h('li', { 'data-project': project }, `${project}: ${plural(p.files, 'track')}, ${fmtBytes(p.bytes)} `, btn);
   });

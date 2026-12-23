@@ -1,7 +1,7 @@
 // Read-only except the limit (admin), which only decides what new data is accepted; nothing
 // already stored is ever removed from here.
 import { machineAdmin } from './instance.js';
-import { h, clear, windowBox, fmtBytes, plural } from './dom.js';
+import { h, clear, windowBox, fmtBytes, plural, act } from './dom.js';
 import { get, post, urls } from './api.js';
 import { deleteDialog } from './projectdialogs.js';
 import { hashFor } from './projecttypes.js';
@@ -109,9 +109,7 @@ async function previewCacheWindow(refresh: Refresh) {
   const err = h('p', { class: 'error', role: 'alert' });
   const clearing = async (btn: HTMLButtonElement, kind: string | null, question: string) => {
     if (!confirm(question)) return;
-    btn.disabled = true;
-    err.textContent = '';
-    try { await post('/api/storage/previews/clear', kind ? { kind } : {}); refresh(); } catch (e) { btn.disabled = false; err.textContent = errorText(e); }
+    await act(btn, err, async () => { await post('/api/storage/previews/clear', kind ? { kind } : {}); refresh(); });
   };
   const saving = async (box: HTMLInputElement, body: object) => {
     box.disabled = true;

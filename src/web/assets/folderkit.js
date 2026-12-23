@@ -23,19 +23,6 @@ export const AUDIO = /\.(wav|mp3|flac|m4a|aac|ogg|opus|aif|aiff)$/i;
 export const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 export const stateLabel = (state) => STATE[state] || state;
 export const tag = (state) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);
-export async function act(btn, errBox, work) {
-    btn.disabled = true;
-    errBox.textContent = '';
-    try {
-        await work();
-    }
-    catch (e) {
-        errBox.textContent = errorText(e);
-    }
-    finally {
-        btn.disabled = false;
-    }
-}
 export const wasCutOff = (dir) => get(`/api/local/folder?dir=${enc(dir)}`).then((f) => !!f.interrupted, () => false);
 export function confirmButton(label, question, onYes, cls = '') {
     const slot = h('span', { class: 'ls-confirm' });

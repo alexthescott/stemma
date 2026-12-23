@@ -1,5 +1,5 @@
 // Fetching only adds copies named line@node; your own lines never move.
-import { h, clear, windowBox, fmtDate } from './dom.js';
+import { h, clear, windowBox, fmtDate, act } from './dom.js';
 import { get, post } from './api.js';
 import { ago } from './ago.js';
 import { activityWords, getNodes, unpair, nodeUrls } from './jobs.js';
@@ -47,14 +47,12 @@ function thisNode(node: ThisNode, refresh: Refresh) {
   const mine = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'optional: how they can reach this node' });
   const err = h('p', { class: 'error', role: 'alert' });
   const joinBtn = h('button', { class: 'button primary', type: 'submit' }, 'link');
-  const join = h('form', { class: 'stack join-form', onsubmit: async (e) => {
+  const join = h('form', { class: 'stack join-form', onsubmit: (e) => {
     e.preventDefault();
-    err.textContent = '';
-    joinBtn.disabled = true;
-    try {
+    void act(joinBtn, err, async () => {
       await post(nodeUrls.join, { url: url.value.trim(), code: code.value.trim(), name: name.value.trim() || undefined, my_url: mine.value.trim() || undefined });
       refresh();
-    } catch (er) { err.textContent = errorText(er); joinBtn.disabled = false; }
+    });
   } },
     h('label', null, '> their address', url),
     h('label', null, '> their code', code),
@@ -84,8 +82,7 @@ function keyBackup() {
     err.textContent = ''; done.textContent = '';
     if (pass.value.length < 12) { err.textContent = 'use at least 12 characters: the file is only as safe as this passphrase.'; return; }
     if (pass.value !== again.value) { err.textContent = 'the two passphrases are not the same.'; return; }
-    btn.disabled = true;
-    try {
+    await act(btn, err, async () => {
       const r = await post<KeyExport>('/api/nodes/key-export', { passphrase: pass.value });
       const url = URL.createObjectURL(new Blob([r.file], { type: 'text/plain' }));
       const a = h('a', { href: url, download: r.name });
@@ -93,7 +90,7 @@ function keyBackup() {
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
       pass.value = ''; again.value = '';
       done.textContent = `saved ${r.name}. keep it off this drive, with the passphrase somewhere else. to use it: stemma node import-key --from ${r.name}`;
-    } catch (er) { err.textContent = errorText(er); } finally { btn.disabled = false; }
+    });
   } },
   h('label', { for: 'key-pass' }, '> passphrase (12 characters or more)'), pass,
   h('label', { for: 'key-again' }, '> again'), again, btn, err, done);
@@ -201,11 +198,9 @@ function settingSection(cls: string, title: string, said: string, btn: HTMLEleme
 /** A setting that is on or off; `ask` is confirmed before turning it off. */
 function switchRow(o: { cls: string; title: string; on: boolean; said: string; url: string; ask?: string; refresh: Refresh }) {
   const err = h('p', { class: 'error', role: 'alert' });
-  const btn: HTMLButtonElement = h('button', { class: `button small${o.on ? '' : ' primary'}`, type: 'button', onclick: async () => {
+  const btn: HTMLButtonElement = h('button', { class: `button small${o.on ? '' : ' primary'}`, type: 'button', onclick: () => {
     if (o.on && o.ask && !confirm(o.ask)) return;
-    btn.disabled = true;
-    err.textContent = '';
-    try { await post(o.url, { allowed: !o.on }); o.refresh(); } catch (er) { err.textContent = errorText(er); btn.disabled = false; }
+    void act(btn, err, async () => { await post(o.url, { allowed: !o.on }); o.refresh(); });
   } }, o.on ? 'stop' : 'allow');
   return settingSection(o.cls, o.title, o.said, btn, err);
 }
@@ -250,11 +245,8 @@ function grantTable(p: Peer, projects: string[], refresh: Refresh) {
   if (!projects.length) return h('p', { class: 'muted' }, 'you have no projects yet.');
   const err = h('p', { class: 'error', role: 'alert' });
   const has = (list: { name: string }[], name: string) => list.some((x) => x.name === name);
-  const toggle = (project: string, field: string, on: boolean) => async (e: Event) => {
-    (e.target as HTMLButtonElement).disabled = true;
-    err.textContent = '';
-    try { await post(nodeUrls.grants(p.name), { project, [field]: on }); refresh(); } catch (er) { err.textContent = errorText(er); (e.target as HTMLButtonElement).disabled = false; }
-  };
+  const toggle = (project: string, field: string, on: boolean) => (e: Event) =>
+    act(e.target as HTMLButtonElement, err, async () => { await post(nodeUrls.grants(p.name), { project, [field]: on }); refresh(); });
   const rows = projects.map((name) => {
     const read = has(p.may_read, name);
     const push = has(p.may_push, name);

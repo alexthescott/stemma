@@ -1,8 +1,8 @@
-import { h, plural } from './dom.js';
+import { h, plural, act } from './dom.js';
 import { enc } from './util.js';
 import type { FolderSummary, LocalActivity } from './model.js';
 import { ago } from './ago.js';
-import { act, pushDir, sameDir, tag } from './folderkit.js';
+import { pushDir, sameDir, tag } from './folderkit.js';
 import type { Redraw } from './folderkit.js';
 import { resumeButton } from './foldertransfer.js';
 

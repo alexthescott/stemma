@@ -1,5 +1,5 @@
 // Layout and routes: docs/decisions/2026-11-30-web-sync-page.md
-import { h, windowBox, plural, basename } from './dom.js';
+import { h, windowBox, plural, basename, act } from './dom.js';
 import { get, post } from './api.js';
 import { heldRow } from './held.js';
 import { legendPane, loadSyncData, peerState, projectWindow, STATES } from './sync.js';
@@ -9,7 +9,7 @@ import { activityBand, interruptedTag, interruptedText } from './foldertransfer.
 import { instance, localFolders, machineAdmin } from './instance.js';
 import type { BatchPlan, BatchRun, FolderSummary, LocalActivity, LocalOverview, ReachState, Role } from './model.js';
 import { ago } from './ago.js';
-import { act, sameDir, tag } from './folderkit.js';
+import { sameDir, tag } from './folderkit.js';
 import { enc, errorText } from './util.js';
 
 export type HubTab = 'overview' | 'folders' | 'projects';

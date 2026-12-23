@@ -1,6 +1,8 @@
 // Tiny DOM helpers. Everything user-controlled goes through textContent /
 // createTextNode, never innerHTML, so file names cannot inject markup.
 
+import { errorText } from './util.js';
+
 // `style` goes through the CSSOM: a style attribute would be silently dropped under the CSP
 // `style-src 'self'`.
 export type AttrValue = string | number | boolean | null | undefined | Partial<CSSStyleDeclaration> | ((event: any) => unknown);
@@ -156,4 +158,15 @@ export function keepFocusIn(layer: HTMLElement) {
     const at = document.activeElement;
     if (e.shiftKey ? at === stops[0] : at === last) { e.preventDefault(); (e.shiftKey ? last : stops[0]).focus(); }
   });
+}
+
+/** Runs `work` for a button: held while it runs, the old error cleared, a new one shown. */
+export async function act(btn: HTMLButtonElement, errBox: HTMLElement, work: () => Promise<unknown>) {
+  const held = document.activeElement === btn;
+  let failed = false;
+  btn.disabled = true;
+  errBox.textContent = '';
+  try { await work(); } catch (e) { failed = true; errBox.textContent = errorText(e); } finally { btn.disabled = false; }
+  // Disabling a focused button drops focus to the page; give it back unless the person has moved on.
+  if (failed && held && document.activeElement === document.body) btn.focus();
 }

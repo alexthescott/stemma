@@ -1,4 +1,4 @@
-import { h, windowBox } from './dom.js';
+import { h, windowBox, act } from './dom.js';
 import { get, post } from './api.js';
 import { thisComputerWindows } from './foldersetup.js';
 import { signinRow } from './nodes.js';
@@ -32,9 +32,7 @@ function remoteRow(r: LocalRemote, refresh: () => void) {
     h('span', null, h('strong', null, title), h('br'), h('span', { class: 'muted' }, text)));
   const signOut: HTMLButtonElement = h('button', { class: 'button small', type: 'button', onclick: async () => {
     if (!confirm(`sign this computer out of ${r.server}? folders that sync with it stop syncing until you sign in again. nothing in them is deleted.`)) return;
-    err.textContent = '';
-    signOut.disabled = true;
-    try { await post('/api/local/signout', { server: r.server }); refresh(); } catch (e) { err.textContent = errorText(e); signOut.disabled = false; }
+    await act(signOut, err, async () => { await post('/api/local/signout', { server: r.server }); refresh(); });
   } }, 'sign out');
   const state = r.state ?? 'signed_in';
   const label = state === 'sign_in_again' ? 'sign in again' : state === 'unreachable' ? 'not reachable from here' : state === 'error' ? 'problem' : 'signed in';

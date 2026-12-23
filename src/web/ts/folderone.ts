@@ -1,11 +1,11 @@
-import { h, clear, windowBox, fmtDate, basename, plural } from './dom.js';
+import { h, clear, windowBox, fmtDate, basename, plural, act } from './dom.js';
 import { miniPlayer } from './miniplayer.js';
 import { get, post } from './api.js';
 import { enc, errorText } from './util.js';
 import type { Kid } from './dom.js';
 import type { FolderDetail, LocalActivity } from './model.js';
 import { ago } from './ago.js';
-import { AUDIO, IMAGE, act, confirmButton, pickFolder, pushDir, sameDir, tag, wasCutOff } from './folderkit.js';
+import { AUDIO, IMAGE, confirmButton, pickFolder, pushDir, sameDir, tag, wasCutOff } from './folderkit.js';
 import type { FileRow, FinishedMarker, Redraw, Side } from './folderkit.js';
 import { markLiveRows } from './folderoverview.js';
 import { changedHere } from './localfolders.js';

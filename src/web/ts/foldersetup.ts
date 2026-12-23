@@ -1,8 +1,8 @@
-import { h, windowBox } from './dom.js';
+import { h, windowBox, act } from './dom.js';
 import { get, post } from './api.js';
 import { enc, errorText } from './util.js';
 import type { LocalNode, LocalOverview } from './model.js';
-import { act, pickFolder } from './folderkit.js';
+import { pickFolder } from './folderkit.js';
 import type { Redraw } from './folderkit.js';
 import { comparePanel } from './foldercompare.js';
 import { watchJob } from './foldertransfer.js';

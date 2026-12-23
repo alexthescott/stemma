@@ -26,4 +26,16 @@ export async function a11y({ page, aUrl }) {
   check(await page.eval("(() => { const d = document.querySelector('dialog[open]'); return document.getElementById(d.getAttribute('aria-labelledby'))?.textContent.includes('Lines Test'); })()"), 'a dialog is named by its heading');
   await page.eval("document.querySelector('dialog[open]').close()");
   await page.waitFor("!document.querySelector('dialog')", 'the dialog is gone');
+
+  // A button that fails keeps the keyboard, and its error is announced.
+  await page.eval(`${mod('dom.js')}.then(({ h, act }) => {
+    const err = h('p', { id: 'a11y-err', class: 'error', role: 'alert' });
+    const btn = h('button', { id: 'a11y-btn', type: 'button', onclick: () => act(btn, err, () => new Promise((_, no) => setTimeout(() => no(new Error('nope')), 20))) }, 'try');
+    document.querySelector('main').append(btn, err);
+    btn.focus();
+    btn.click();
+  })`);
+  await page.waitFor("document.querySelector('#a11y-err').textContent", 'the failure is shown');
+  check(await page.eval("document.activeElement?.id === 'a11y-btn'"), 'focus stays on a button that failed');
+  await page.eval("document.querySelector('#a11y-btn').remove(), document.querySelector('#a11y-err').remove()");
 }

@@ -1,4 +1,4 @@
-import { h, windowBox, plural, basename } from './dom.js';
+import { h, windowBox, plural, basename, act } from './dom.js';
 import { get, post } from './api.js';
 import { heldRow } from './held.js';
 import { legendPane, loadSyncData, peerState, projectWindow, STATES } from './sync.js';
@@ -6,7 +6,7 @@ import { folderAction, markLiveRows, stateNote, watchOverview } from './folderov
 import { activityBand, interruptedTag, interruptedText } from './foldertransfer.js';
 import { instance, localFolders, machineAdmin } from './instance.js';
 import { ago } from './ago.js';
-import { act, sameDir, tag } from './folderkit.js';
+import { sameDir, tag } from './folderkit.js';
 import { enc, errorText } from './util.js';
 const MAX_PEER_COLUMNS = 4;
 function waiting(f) {
