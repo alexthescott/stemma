@@ -89,7 +89,7 @@ pub async fn list(
                 "created_at": t.created_at,
                 "last_used": t.last_used,
                 "expires_at": t.expires_at,
-                "current": sess.token_id == Some(t.id),
+                "current": sess.token_id() == Some(t.id),
             })
         })
         .collect();
@@ -103,7 +103,7 @@ pub async fn revoke(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let id: i64 = if id == "current" {
-        sess.token_id
+        sess.token_id()
             .ok_or_else(|| ApiError::bad_request("this request is not using an API token"))?
     } else {
         id.parse()

@@ -53,9 +53,16 @@ pub struct Session {
     pub user_id: UserId,
     pub name: String,
     pub role: Role,
-    /// Empty for token callers: CSRF only exists because browsers attach cookies by themselves.
-    pub csrf: String,
-    pub token_id: Option<i64>,
+    pub auth: Auth,
+}
+
+/// What the caller showed to get in.
+#[derive(Clone, Debug)]
+pub enum Auth {
+    /// A cookie. CSRF only exists because browsers attach those by themselves.
+    Browser { csrf: String },
+    /// An API token, by its row id.
+    Token { id: i64 },
 }
 
 pub use crate::repo::Who;
@@ -67,6 +74,28 @@ impl Session {
             role: self.role,
         }
     }
+
+    /// `None` for a token caller.
+    pub fn csrf(&self) -> Option<&str> {
+        match &self.auth {
+            Auth::Browser { csrf } => Some(csrf),
+            Auth::Token { .. } => None,
+        }
+    }
+
+    /// `None` for a browser.
+    pub fn token_id(&self) -> Option<i64> {
+        match self.auth {
+            Auth::Browser { .. } => None,
+            Auth::Token { id } => Some(id),
+        }
+    }
+}
+
+/// Refuses a token caller with `refusal`; returns the browser session's CSRF token, which stands
+/// for the session where admin mode is kept.
+pub(super) fn require_browser<'a>(s: &'a Session, refusal: &str) -> Result<&'a str, ApiError> {
+    s.csrf().ok_or_else(|| ApiError::forbidden(refusal))
 }
 
 #[derive(Clone, Debug)]
@@ -347,8 +376,7 @@ pub async fn require_auth(
             user_id: owner.user_id,
             name: owner.user,
             role: owner.role,
-            csrf: String::new(),
-            token_id: Some(owner.token_id),
+            auth: Auth::Token { id: owner.token_id },
         });
         return Ok(next.run(req).await);
     }
@@ -373,8 +401,7 @@ pub async fn require_auth(
         user_id,
         name,
         role,
-        csrf,
-        token_id: None,
+        auth: Auth::Browser { csrf },
     });
     Ok(next.run(req).await)
 }
@@ -453,7 +480,7 @@ pub async fn require_machine_admin(
     if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
         return Ok(next.run(req).await);
     }
-    super::accounts::require_admin_browser(&session)?;
+    let csrf = super::accounts::require_admin_browser(&session)?;
     // Harm-reducing changes work from any device: they take nothing over, and a phone must be able
     // to switch things off.
     let (req, reducing) = harm_reducing(req).await?;
@@ -470,7 +497,7 @@ pub async fn require_machine_admin(
             "this computer's settings can only be changed from a browser on it",
         ));
     }
-    if !state.is_confirmed(&session.csrf) {
+    if !state.is_confirmed(csrf) {
         let body = serde_json::json!({
             "error": "confirm with a passkey on this computer first",
             "needs": NEEDS_PASSKEY,

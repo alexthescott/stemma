@@ -697,3 +697,54 @@ async fn a_token_cannot_change_accounts_or_add_passkeys() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.json());
 }
+
+#[tokio::test]
+async fn each_browser_only_route_refuses_a_token_in_its_own_words() {
+    let (e, token, _) = fresh().await;
+    let devices = "account changes are not available to signed-in devices; use the web page";
+    let passkeys = "passkeys can only be added from a signed-in browser";
+    for (uri, body, words) in [
+        (
+            "/api/signin/vouch",
+            json!({"request": "x"}),
+            "only a person at a browser can sign in elsewhere",
+        ),
+        (
+            "/api/account/move/start",
+            json!({"home": "x", "password": PASSWORD}),
+            "only a person at a browser can move their account",
+        ),
+        (
+            "/api/account/move/finish",
+            json!({"assertion": "x"}),
+            "finish from this node's own page",
+        ),
+        (
+            "/api/webauthn/register/start",
+            json!({"password": PASSWORD}),
+            passkeys,
+        ),
+        (
+            "/api/me/name",
+            json!({"current": PASSWORD, "name": "new"}),
+            devices,
+        ),
+        ("/api/users", json!({"name": "new"}), devices),
+    ] {
+        let r = with_token(&e.app, Method::POST, uri, &token, Some(body)).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(r.json()["error"], words, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_caller_is_told_an_empty_csrf_token_and_no_admin_mode() {
+    let (e, token, _) = fresh().await;
+    let r = with_token(&e.app, Method::GET, "/api/me", &token, None).await;
+    let id = r.json()["id"].clone();
+    assert!(id.is_i64(), "{id}");
+    assert_eq!(
+        r.json(),
+        json!({"id": id, "user": USER, "csrf": "", "role": "admin", "admin_mode_secs": 0})
+    );
+}

@@ -278,17 +278,15 @@ pub(super) struct RegisterStart {
     password: String,
 }
 
+const ONLY_FROM_A_BROWSER: &str = "passkeys can only be added from a signed-in browser";
+
 pub(super) async fn register_start(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
     browser: Browser,
     Json(body): Json<RegisterStart>,
 ) -> ApiResult<Json<Value>> {
-    if s.token_id.is_some() {
-        return Err(ApiError::forbidden(
-            "passkeys can only be added from a signed-in browser",
-        ));
-    }
+    session::require_browser(&s, ONLY_FROM_A_BROWSER)?;
     super::accounts::verify_current_password(&state, &s, body.password).await?;
     let user_id = s.user_id;
     let (handle, stored) = state
@@ -333,11 +331,7 @@ pub(super) async fn register_finish(
     browser: Browser,
     Json(body): Json<RegisterFinish>,
 ) -> ApiResult<Json<Value>> {
-    if s.token_id.is_some() {
-        return Err(ApiError::forbidden(
-            "passkeys can only be added from a signed-in browser",
-        ));
-    }
+    session::require_browser(&s, ONLY_FROM_A_BROWSER)?;
     let Some(Ceremony::Register {
         user_id,
         state: ceremony,
@@ -425,14 +419,14 @@ pub(super) async fn delete_credential(
 }
 
 /// Only an admin, signed in at a browser on this computer, confirms changes to it.
-fn confirm_allowed(s: &Session, browser: Browser) -> ApiResult<()> {
-    super::accounts::require_admin_browser(s)?;
+fn confirm_allowed(s: &Session, browser: Browser) -> ApiResult<&str> {
+    let csrf = super::accounts::require_admin_browser(s)?;
     if browser != Browser::OnThisComputer {
         return Err(ApiError::forbidden(
             "this computer's settings can only be changed from a browser on it",
         ));
     }
-    Ok(())
+    Ok(csrf)
 }
 
 /// Starts a passkey check with the `localhost` relying party. Passkeys the admin made anywhere
@@ -487,7 +481,9 @@ pub(super) async fn confirm_leave(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
 ) -> Json<Value> {
-    state.drop_confirmed(&s.csrf);
+    if let Some(csrf) = s.csrf() {
+        state.drop_confirmed(csrf);
+    }
     Json(json!({ "ok": true }))
 }
 
@@ -499,7 +495,7 @@ pub(super) async fn confirm_finish(
     browser: Browser,
     Json(body): Json<ConfirmFinish>,
 ) -> ApiResult<Json<Value>> {
-    confirm_allowed(&s, browser)?;
+    let csrf = confirm_allowed(&s, browser)?;
     let key = format!("confirm:{}", s.user_id);
     if let Err(wait) = state.limiter().check(&key, Instant::now()) {
         return Err(ApiError::too_many(
@@ -546,7 +542,7 @@ pub(super) async fn confirm_finish(
         }
     }
     state.limiter().reset(&key);
-    state.mark_confirmed(&s.csrf);
+    state.mark_confirmed(csrf);
     Ok(Json(json!({
         "ok": true,
         "seconds": super::state::CONFIRMATION_TTL.as_secs(),

@@ -22,16 +22,14 @@ pub(super) fn require_admin(s: &Session) -> ApiResult<()> {
     }
 }
 
+const NOT_FOR_DEVICES: &str =
+    "account changes are not available to signed-in devices; use the web page";
+
 /// Browser sessions only: invites double as password resets, so a token left on a laptop must not
 /// be able to take every account.
-pub(super) fn require_admin_browser(s: &Session) -> ApiResult<()> {
+pub(super) fn require_admin_browser(s: &Session) -> ApiResult<&str> {
     require_admin(s)?;
-    if s.token_id.is_some() {
-        return Err(ApiError::forbidden(
-            "account changes are not available to signed-in devices; use the web page",
-        ));
-    }
-    Ok(())
+    session::require_browser(s, NOT_FOR_DEVICES)
 }
 
 /// Claims one rate-limited attempt, counted before the slow password work starts.
@@ -227,11 +225,7 @@ pub async fn change_name(
     Extension(s): Extension<Session>,
     Json(body): Json<NameChange>,
 ) -> ApiResult<Json<Value>> {
-    if s.token_id.is_some() {
-        return Err(ApiError::forbidden(
-            "account changes are not available to signed-in devices; use the web page",
-        ));
-    }
+    session::require_browser(&s, NOT_FOR_DEVICES)?;
     let new = body.name.trim().to_owned();
     crate::repo::validate_user_name(&new)?;
     verify_current_password(&state, &s, body.current).await?;

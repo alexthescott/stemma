@@ -201,8 +201,8 @@ pub(super) async fn me(
     // `admin_mode_secs`: how long this browser may still change the machine without another
     // passkey check (0 for anyone not in it).
     Json(json!({
-        "id": s.user_id, "user": s.name, "csrf": s.csrf, "role": s.role.as_str(),
-        "admin_mode_secs": state.confirmed_secs_left(&s.csrf),
+        "id": s.user_id, "user": s.name, "csrf": s.csrf().unwrap_or(""), "role": s.role.as_str(),
+        "admin_mode_secs": s.csrf().map_or(0, |c| state.confirmed_secs_left(c)),
     }))
 }
 

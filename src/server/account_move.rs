@@ -29,11 +29,7 @@ pub(super) async fn start(
     headers: HeaderMap,
     Json(body): Json<StartBody>,
 ) -> ApiResult<Response> {
-    if s.token_id.is_some() {
-        return Err(ApiError::forbidden(
-            "only a person at a browser can move their account",
-        ));
-    }
+    session::require_browser(&s, "only a person at a browser can move their account")?;
     let Some(back) = handshake::back_address(&headers) else {
         return Err(ApiError::forbidden("start from this node's own page"));
     };
@@ -92,8 +88,10 @@ pub(super) async fn finish(
     headers: HeaderMap,
     Json(body): Json<FinishBody>,
 ) -> ApiResult<Response> {
-    if s.token_id.is_some() || !session::origin_matches_host(&headers) {
-        return Err(ApiError::forbidden("finish from this node's own page"));
+    let refusal = "finish from this node's own page";
+    session::require_browser(&s, refusal)?;
+    if !session::origin_matches_host(&headers) {
+        return Err(ApiError::forbidden(refusal));
     }
     let a = handshake::open(&state, &body.assertion, Purpose::MoveHome)?;
     handshake::check_browser(&headers, Purpose::MoveHome, &a)?;

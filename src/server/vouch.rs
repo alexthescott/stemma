@@ -88,11 +88,7 @@ pub(super) async fn vouch(
     Extension(s): Extension<Session>,
     Json(body): Json<VouchBody>,
 ) -> ApiResult<Json<Value>> {
-    if s.token_id.is_some() {
-        return Err(ApiError::forbidden(
-            "only a person at a browser can sign in elsewhere",
-        ));
-    }
+    session::require_browser(&s, "only a person at a browser can sign in elsewhere")?;
     let bad = |e: signin::SigninError| ApiError::bad_request(e.to_string());
     let req: Request = signin::decode(&body.request).map_err(bad)?;
     signin::check_request(&req, &state.node().public_hex(), now()).map_err(bad)?;

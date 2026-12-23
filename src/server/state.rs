@@ -305,9 +305,6 @@ impl AppState {
 
     /// Seconds left of this browser session's admin mode (0 when it is not in it).
     pub(super) fn confirmed_secs_left(&self, session_csrf: &str) -> u64 {
-        if session_csrf.is_empty() {
-            return 0;
-        }
         self.0
             .confirmed
             .lock_or_recover()
@@ -322,13 +319,11 @@ impl AppState {
     }
 
     pub(super) fn is_confirmed(&self, session_csrf: &str) -> bool {
-        !session_csrf.is_empty()
-            && self
-                .0
-                .confirmed
-                .lock_or_recover()
-                .get(session_csrf)
-                .is_some_and(|at| at.elapsed() < CONFIRMATION_TTL)
+        self.0
+            .confirmed
+            .lock_or_recover()
+            .get(session_csrf)
+            .is_some_and(|at| at.elapsed() < CONFIRMATION_TTL)
     }
 
     pub async fn with_repo<T, F>(&self, f: F) -> ApiResult<T>
