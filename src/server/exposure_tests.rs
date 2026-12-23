@@ -1,5 +1,6 @@
 use super::tests::{env, get, login, login_as, post, send, Env, Req};
 use super::webauthn_tests::{origin, register};
+use crate::identity::PubKey;
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
@@ -725,7 +726,8 @@ async fn change(
 
 fn paired(e: &Env) {
     let mut r = crate::repo::Repo::open(&e.dd).unwrap();
-    r.add_peer("bob", PEER_KEY, None).unwrap();
+    r.add_peer("bob", &PubKey::for_test(PEER_KEY), None)
+        .unwrap();
 }
 
 fn peer_state(e: &Env) -> crate::repo::Peer {

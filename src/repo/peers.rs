@@ -1,6 +1,6 @@
 use super::{Repo, RepoError, Result};
 use crate::db::{from_sql_int, to_sql_int, QueryAll};
-use crate::identity::{random_hex, MAX_SKEW_SECS};
+use crate::identity::{random_hex, PubKey, MAX_SKEW_SECS};
 use rusqlite::{params, OptionalExtension};
 
 pub const INVITE_TTL_SECS: u64 = 15 * 60;
@@ -11,7 +11,7 @@ const MAX_INVITES: i64 = 20;
 pub struct Peer {
     pub id: i64,
     pub name: String,
-    pub pubkey: String,
+    pub pubkey: PubKey,
     pub url: Option<String>,
     pub created_at: u64,
     pub last_seen: Option<u64>,
@@ -70,7 +70,7 @@ pub fn pairing_secret(code: &str) -> String {
 }
 
 /// What the joiner sends instead of the code: a keyed hash over its own public key.
-pub fn pairing_proof(secret: &str, joiner_pubkey: &str) -> String {
+pub fn pairing_proof(secret: &str, joiner_pubkey: &PubKey) -> String {
     let key = blake3::derive_key("stemma pairing proof v2", secret.as_bytes());
     blake3::keyed_hash(&key, joiner_pubkey.as_bytes())
         .to_hex()
@@ -108,7 +108,7 @@ fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
 fn insert_peer(
     tx: &rusqlite::Transaction<'_>,
     name: &str,
-    pubkey: &str,
+    pubkey: &PubKey,
     url: Option<&str>,
     now: i64,
 ) -> Result<(Peer, Paired)> {
@@ -165,7 +165,7 @@ fn insert_peer(
         Peer {
             id: tx.last_insert_rowid(),
             name: name.to_owned(),
-            pubkey: pubkey.to_owned(),
+            pubkey: pubkey.clone(),
             url: url.map(str::to_owned),
             created_at: from_sql_int(now),
             last_seen: None,
@@ -223,7 +223,7 @@ impl Repo {
         Ok(code)
     }
 
-    pub fn add_peer(&mut self, name: &str, pubkey: &str, url: Option<&str>) -> Result<Peer> {
+    pub fn add_peer(&mut self, name: &str, pubkey: &PubKey, url: Option<&str>) -> Result<Peer> {
         Ok(self.pair_peer(name, pubkey, url)?.0)
     }
 
@@ -231,7 +231,7 @@ impl Repo {
     pub fn pair_peer(
         &mut self,
         name: &str,
-        pubkey: &str,
+        pubkey: &PubKey,
         url: Option<&str>,
     ) -> Result<(Peer, Paired)> {
         let now = to_sql_int(self.now());
@@ -248,7 +248,7 @@ impl Repo {
     pub fn pair_with_proof(
         &mut self,
         proof: &str,
-        joiner_pubkey: &str,
+        joiner_pubkey: &PubKey,
         name: &str,
         url: Option<&str>,
     ) -> Result<Option<(Peer, String)>> {
@@ -549,7 +549,7 @@ mod tests {
     fn a_pairing_code_works_once_and_expires() {
         let (_d, mut r, t) = repo();
         let pair = |r: &mut Repo, code: &str, name: &str| {
-            let key = format!("key-of-{name}");
+            let key = PubKey::for_test(&format!("key-of-{name}"));
             let proof = pairing_proof(&pairing_secret(code), &key);
             r.pair_with_proof(&proof, &key, name, None)
                 .unwrap()
@@ -567,7 +567,9 @@ mod tests {
     #[test]
     fn push_grants_are_separate_from_read_grants_and_go_with_the_project() {
         let (_d, mut r, _t) = repo();
-        let p = r.add_peer("bob", &"aa".repeat(32), None).unwrap();
+        let p = r
+            .add_peer("bob", &PubKey::for_test(&"aa".repeat(32)), None)
+            .unwrap();
         let pid = r.create_project("album").unwrap();
         let uid = r.project_uid("album").unwrap();
         assert_eq!(
@@ -603,7 +605,9 @@ mod tests {
     #[test]
     fn activity_is_remembered_per_peer_and_project_and_forgotten_with_them() {
         let (_d, mut r, t) = repo();
-        let p = r.add_peer("bob", &"aa".repeat(32), None).unwrap();
+        let p = r
+            .add_peer("bob", &PubKey::for_test(&"aa".repeat(32)), None)
+            .unwrap();
         let pid = r.create_project("album").unwrap();
         r.note_peer_activity(p.id, pid, "fetch").unwrap();
         t.fetch_add(60, Ordering::SeqCst);
@@ -652,13 +656,23 @@ mod tests {
     fn peers_are_unique_by_name_and_key() {
         let (_d, mut r, _t) = repo();
         let p = r
-            .add_peer("bob", &"aa".repeat(32), Some("http://b:1"))
+            .add_peer(
+                "bob",
+                &PubKey::for_test(&"aa".repeat(32)),
+                Some("http://b:1"),
+            )
             .unwrap();
-        assert!(r.add_peer("bob", &"bb".repeat(32), None).is_err());
+        assert!(r
+            .add_peer("bob", &PubKey::for_test(&"bb".repeat(32)), None)
+            .is_err());
         // The same key under another name is the same node: its record is kept, not doubled.
-        let again = r.pair_peer("carol", &"aa".repeat(32), None).unwrap();
+        let again = r
+            .pair_peer("carol", &PubKey::for_test(&"aa".repeat(32)), None)
+            .unwrap();
         assert_eq!(again, (p.clone(), Paired::Already));
-        assert!(r.add_peer("--data-dir=/x", &"dd".repeat(32), None).is_err());
+        assert!(r
+            .add_peer("--data-dir=/x", &PubKey::for_test(&"dd".repeat(32)), None)
+            .is_err());
         assert_eq!(r.peer_by_key(&"aa".repeat(32)).unwrap(), Some(p));
         assert_eq!(r.peer_by_key(&"cc".repeat(32)).unwrap(), None);
         assert_eq!(r.list_peers().unwrap().len(), 1);
@@ -669,7 +683,9 @@ mod tests {
         let (_d, mut r, _t) = repo();
         r.create_project("album").unwrap();
         r.create_project("demos").unwrap();
-        let p = r.add_peer("bob", &"aa".repeat(32), None).unwrap();
+        let p = r
+            .add_peer("bob", &PubKey::for_test(&"aa".repeat(32)), None)
+            .unwrap();
         assert!(
             r.peer_projects(p.id).unwrap().is_empty(),
             "nothing by default"
@@ -693,8 +709,12 @@ mod tests {
     #[test]
     fn a_nonce_works_once_per_peer() {
         let (_d, mut r, t) = repo();
-        let a = r.add_peer("a", &"aa".repeat(32), None).unwrap();
-        let b = r.add_peer("b", &"bb".repeat(32), None).unwrap();
+        let a = r
+            .add_peer("a", &PubKey::for_test(&"aa".repeat(32)), None)
+            .unwrap();
+        let b = r
+            .add_peer("b", &PubKey::for_test(&"bb".repeat(32)), None)
+            .unwrap();
         let now = t.load(Ordering::SeqCst);
         assert!(r.claim_peer_nonce(a.id, "n1", now).unwrap());
         assert!(!r.claim_peer_nonce(a.id, "n1", now).unwrap(), "replay");
@@ -727,13 +747,13 @@ mod tests {
         let (_d, mut r, _t) = repo();
         let code = r.create_peer_invite().unwrap();
         let secret = pairing_secret(&code);
-        let key = "ab".repeat(32);
+        let key = PubKey::for_test(&"ab".repeat(32));
         let bad = pairing_proof(&pairing_secret("nope"), &key);
         assert!(r
             .pair_with_proof(&bad, &key, "bob", None)
             .unwrap()
             .is_none());
-        let other = pairing_proof(&secret, &"cd".repeat(32));
+        let other = pairing_proof(&secret, &PubKey::for_test(&"cd".repeat(32)));
         assert!(r
             .pair_with_proof(&other, &key, "bob", None)
             .unwrap()

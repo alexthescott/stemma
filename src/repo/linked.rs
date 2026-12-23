@@ -4,6 +4,7 @@
 use super::{validate_user_name, Repo, RepoError, Role, UserId};
 use crate::db::to_sql_int;
 use crate::identity::signin::HomeUser;
+use crate::identity::PubKey;
 use rusqlite::{params, OptionalExtension, Transaction};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -14,7 +15,7 @@ pub const LINKED_MARKER: &str = "!linked";
 
 /// Takes admin away from every account `home_node` vouches for, and signs those people out so the
 /// session they hold stops being an admin's. Returns how many were admins.
-pub(super) fn demote_admins_from(tx: &Transaction<'_>, home_node: &str) -> Result<usize> {
+pub(super) fn demote_admins_from(tx: &Transaction<'_>, home_node: &PubKey) -> Result<usize> {
     tx.execute(
         "DELETE FROM sessions WHERE user_id IN
            (SELECT id FROM users WHERE home_node = ?1 AND role = 'admin')",
@@ -27,7 +28,7 @@ pub(super) fn demote_admins_from(tx: &Transaction<'_>, home_node: &str) -> Resul
 }
 
 /// Signs out everyone `home_node` vouched for.
-pub(super) fn end_sessions_from(tx: &Transaction<'_>, home_node: &str) -> Result<usize> {
+pub(super) fn end_sessions_from(tx: &Transaction<'_>, home_node: &PubKey) -> Result<usize> {
     Ok(tx.execute(
         "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE home_node = ?1)",
         params![home_node],
@@ -99,7 +100,7 @@ impl Repo {
     /// name when free, else `name@peer`, then a number.
     pub fn linked_user(
         &mut self,
-        home_node: &str,
+        home_node: &PubKey,
         home_user: HomeUser,
         name: &str,
         peer_name: &str,
@@ -243,10 +244,13 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use crate::identity::signin::HomeUser;
+    use crate::identity::PubKey;
     use crate::repo::testkit::repo;
     use crate::repo::Role;
 
-    const HOME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    static HOME: std::sync::LazyLock<PubKey> = std::sync::LazyLock::new(|| {
+        PubKey::for_test("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    });
 
     #[test]
     fn a_vouched_for_person_gets_one_account_found_by_key_not_name() {
@@ -254,18 +258,18 @@ mod tests {
         r.create_user_with_role("alex", "$argon2id$x", Role::Admin)
             .unwrap();
         let (id, name) = r
-            .linked_user(HOME, HomeUser::new(7), "alex", "macmini")
+            .linked_user(&HOME, HomeUser::new(7), "alex", "macmini")
             .unwrap();
         assert_eq!(name, "alex@macmini", "the local alex is someone else");
         // The same person again, even under a new name at home, is the same account.
         assert_eq!(
-            r.linked_user(HOME, HomeUser::new(7), "alexander", "macmini")
+            r.linked_user(&HOME, HomeUser::new(7), "alexander", "macmini")
                 .unwrap(),
             (id, name)
         );
         // Another account of the same node with the same name is a different person.
         let (other, other_name) = r
-            .linked_user(HOME, HomeUser::new(8), "alex", "macmini")
+            .linked_user(&HOME, HomeUser::new(8), "alex", "macmini")
             .unwrap();
         assert_ne!(other, id);
         assert_eq!(other_name, "alex@macmini-2");
@@ -282,9 +286,9 @@ mod tests {
         let (_t, mut r) = repo();
         r.create_user_with_role("alex", "$argon2id$x", Role::Admin)
             .unwrap();
-        r.add_peer("macmini", HOME, None).unwrap();
+        r.add_peer("macmini", &HOME, None).unwrap();
         let (id, name) = r
-            .linked_user(HOME, HomeUser::new(7), "guest", "macmini")
+            .linked_user(&HOME, HomeUser::new(7), "guest", "macmini")
             .unwrap();
         let err = r.set_role(&name, Role::Admin).unwrap_err().to_string();
         assert!(err.contains("paired as your own"), "{err}");
@@ -310,10 +314,10 @@ mod tests {
         let (_t, mut r) = repo();
         r.create_user_with_role("alex", "$argon2id$x", Role::Admin)
             .unwrap();
-        r.add_peer("macmini", HOME, None).unwrap();
+        r.add_peer("macmini", &HOME, None).unwrap();
         r.set_peer_kind("macmini", PeerKind::Same).unwrap();
         let (_, name) = r
-            .linked_user(HOME, HomeUser::new(7), "guest", "macmini")
+            .linked_user(&HOME, HomeUser::new(7), "guest", "macmini")
             .unwrap();
         r.set_role(&name, Role::Admin).unwrap();
         // The local admin cannot step down and leave only a vouched one: it goes with the pairing.
@@ -324,15 +328,15 @@ mod tests {
     #[test]
     fn unpairing_or_withdrawing_the_right_signs_out_who_it_vouched_for() {
         let (_t, mut r) = repo();
-        r.add_peer("macmini", HOME, None).unwrap();
+        r.add_peer("macmini", &HOME, None).unwrap();
         assert!(
-            r.signin_peer(HOME).unwrap().is_none(),
+            r.signin_peer(&HOME).unwrap().is_none(),
             "off until an admin turns it on"
         );
         r.set_peer_signin("macmini", true).unwrap();
-        assert!(r.signin_peer(HOME).unwrap().is_some());
+        assert!(r.signin_peer(&HOME).unwrap().is_some());
         let (id, _) = r
-            .linked_user(HOME, HomeUser::new(7), "alex", "macmini")
+            .linked_user(&HOME, HomeUser::new(7), "alex", "macmini")
             .unwrap();
         r.create_session(id, "s1", u64::MAX / 2).unwrap();
         assert!(r.session_user("s1").unwrap().is_some());
@@ -363,10 +367,10 @@ mod tests {
         r.create_session(henry, "tok", r.now() + 100).unwrap();
         r.create_api_token(henry, "hash", "laptop", r.now() + 100)
             .unwrap();
-        r.convert_to_linked(henry, HOME, HomeUser::new(3)).unwrap();
+        r.convert_to_linked(henry, &HOME, HomeUser::new(3)).unwrap();
         let u = r.user_by_id(henry).unwrap().unwrap();
         assert_eq!(u.name, "henry");
-        assert_eq!(r.home_of(henry).unwrap().as_deref(), Some(HOME));
+        assert_eq!(r.home_of(henry).unwrap().as_deref(), Some(&**HOME));
         let (id, hash) = r.user_for_login("henry").unwrap().unwrap();
         assert_eq!((id, hash.as_str()), (henry, super::LINKED_MARKER));
         assert!(r.session_user("tok").unwrap().is_none(), "sessions end");
@@ -383,7 +387,7 @@ mod tests {
             Access::Owner
         );
         assert_eq!(
-            r.linked_user(HOME, HomeUser::new(3), "henry", "win")
+            r.linked_user(&HOME, HomeUser::new(3), "henry", "win")
                 .unwrap()
                 .0,
             henry
@@ -397,15 +401,15 @@ mod tests {
             .create_user_with_role("root", "$argon2id$x", Role::Admin)
             .unwrap();
         let err = r
-            .convert_to_linked(root, HOME, HomeUser::new(3))
+            .convert_to_linked(root, &HOME, HomeUser::new(3))
             .unwrap_err()
             .to_string();
         assert!(err.contains("admin"), "{err}");
         let (guest, _) = r
-            .linked_user(HOME, HomeUser::new(7), "guest", "macmini")
+            .linked_user(&HOME, HomeUser::new(7), "guest", "macmini")
             .unwrap();
         let err = r
-            .convert_to_linked(guest, HOME, HomeUser::new(9))
+            .convert_to_linked(guest, &HOME, HomeUser::new(9))
             .unwrap_err()
             .to_string();
         assert!(err.contains("another node"), "{err}");
@@ -421,7 +425,7 @@ mod tests {
             .create_user_with_role("henry", "$argon2id$x", Role::Member)
             .unwrap();
         let (old, old_name) = r
-            .linked_user(HOME, HomeUser::new(3), "henry", "win")
+            .linked_user(&HOME, HomeUser::new(3), "henry", "win")
             .unwrap();
         let (a, b) = (
             r.create_project("a").unwrap(),
@@ -430,7 +434,7 @@ mod tests {
         r.set_member(a, "henry", Access::Viewer).unwrap();
         r.set_member(a, &old_name, Access::Editor).unwrap();
         r.set_member(b, &old_name, Access::Viewer).unwrap();
-        r.convert_to_linked(henry, HOME, HomeUser::new(3)).unwrap();
+        r.convert_to_linked(henry, &HOME, HomeUser::new(3)).unwrap();
         assert!(r.user_by_id(old).unwrap().is_none());
         assert_eq!(
             r.access(

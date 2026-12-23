@@ -384,7 +384,7 @@ pub async fn same_account_finish(
             }
         })
         .await?;
-    if !ok || a.home != home_key {
+    if !ok || *a.home != *home_key {
         return Err(ApiError::bad_request(
             "that answer was not signed by the node it names",
         ));
@@ -404,7 +404,7 @@ pub async fn same_account_finish(
                 format!("{} did not accept it: {e}", p.name),
             )
         })?;
-    let (home, user, name, pname) = (a.home, a.user, a.name, p.name.clone());
+    let (home, user, name, pname) = (home_key, a.user, a.name, p.name.clone());
     let out = state
         .with_repo(move |r| {
             r.set_peer_kind(&pname, crate::repo::PeerKind::Same)?;

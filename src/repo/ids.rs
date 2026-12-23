@@ -3,6 +3,7 @@
 
 use super::{Repo, Result};
 use crate::identity::signin::HomeUser;
+use crate::identity::PubKey;
 use rusqlite::types::{FromSql, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Serialize, Serializer};
@@ -81,6 +82,18 @@ impl FromSql for HomeUser {
     }
 }
 
+impl ToSql for PubKey {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(&**self))
+    }
+}
+
+impl FromSql for PubKey {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        String::column_result(value).map(Self::stored)
+    }
+}
+
 impl Repo {
     /// The account a number from outside (a URL) names, if there is one.
     pub fn user_id(&self, number: i64) -> Result<Option<UserId>> {
@@ -114,6 +127,8 @@ mod tests {
     assert_not_impl!(UserId: From<HomeUser>);
     assert_not_impl!(UserId: PartialEq<i64>);
     assert_not_impl!(HomeUser: From<UserId>);
+    assert_not_impl!(PubKey: From<String>);
+    assert_not_impl!(PubKey: From<&'static str>);
     assert_not_impl!(ProjectId: From<i64>);
     assert_not_impl!(ProjectId: From<UserId>);
     assert_not_impl!(UserId: From<ProjectId>);

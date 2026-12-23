@@ -7,8 +7,8 @@ use super::AppState;
 use crate::client::now_secs as now;
 use crate::identity::signin::HomeUser;
 use crate::identity::{
-    self, IdentityError, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_SIG_PQ, HDR_TS,
-    PAIRING_AUDIENCE,
+    self, IdentityError, PubKey, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_SIG_PQ,
+    HDR_TS, PAIRING_AUDIENCE,
 };
 use crate::locks::LockOrRecover;
 use crate::model::{Hash, Manifest};
@@ -329,9 +329,10 @@ async fn pair(
             "that is this node's own pairing code; run `stemma peer add` on the other node",
         ));
     }
-    let (joiner, name, url, proof) = (h.node.clone(), body.name, body.url, body.proof);
+    let joiner = PubKey::parse(&h.node).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let (joined, name, url, proof) = (joiner.clone(), body.name, body.url, body.proof);
     let paired = state
-        .with_repo(move |r| r.pair_with_proof(&proof, &joiner, &name, url.as_deref()))
+        .with_repo(move |r| r.pair_with_proof(&proof, &joined, &name, url.as_deref()))
         .await?;
     let Some((_peer, secret)) = paired else {
         // Guessing codes is rate limited per address like passwords are.
@@ -342,11 +343,11 @@ async fn pair(
             "that pairing code is wrong, already used, or expired",
         ));
     };
-    let me = state.node().public_hex();
+    let me = state.node().public_key();
     Ok(Json(json!({
         "pubkey": me,
         "name": state.node_name(),
-        "mac": pairing_mac(&secret, &me, &h.node),
+        "mac": pairing_mac(&secret, &me, &joiner),
     })))
 }
 

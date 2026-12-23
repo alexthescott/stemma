@@ -8,6 +8,7 @@ use super::session::{self, Session};
 use super::state::AppState;
 use crate::client::now_secs as now;
 use crate::identity::signin::{self, Assertion, Request};
+use crate::identity::PubKey;
 use crate::repo::UserId;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue};
@@ -183,6 +184,8 @@ pub(super) async fn finish(
             let Assertion {
                 home, user, name, ..
             } = a;
+            let home =
+                PubKey::parse(&home).map_err(|e| crate::repo::RepoError::Invalid(e.to_string()))?;
             let (id, local) = r.linked_user(&home, user, &name, &peer.name)?;
             Ok(Some((id, local, peer.name)))
         })

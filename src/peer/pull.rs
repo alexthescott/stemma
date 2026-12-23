@@ -767,7 +767,7 @@ pub struct PreviewLine {
 pub fn preview_pull(
     repo: &Repo,
     src: &dyn Source,
-    peer_pubkey: &str,
+    peer_pubkey: &crate::identity::PubKey,
     project: RemoteProject,
 ) -> Result<PullPreview, Failure> {
     let RemoteProject {
@@ -1083,6 +1083,7 @@ pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), Failure> {
 mod tests {
     use super::super::testkit::{manifest, node, noise};
     use super::*;
+    use crate::identity::PubKey;
     use crate::model::ManifestEntry;
     use crate::repo::testkit::by;
 
@@ -1128,7 +1129,8 @@ mod tests {
     use std::sync::Mutex;
     use tempfile::TempDir;
 
-    const KEY: &str = "pk-of-a";
+    static KEY: std::sync::LazyLock<PubKey> =
+        std::sync::LazyLock::new(|| PubKey::for_test("pk-of-a"));
 
     fn manifest_of(paths: &[&str]) -> Manifest {
         let entries = paths
@@ -1313,11 +1315,13 @@ mod tests {
         }
     }
 
-    const ALICE: PeerRef = PeerRef {
-        name: "alice",
-        pubkey: KEY,
-        kind: PeerKind::Other,
-    };
+    fn at_alice() -> PeerRef<'static> {
+        PeerRef {
+            name: "alice",
+            pubkey: &KEY,
+            kind: PeerKind::Other,
+        }
+    }
 
     fn album(src: &Fake) -> RemoteProject<'_> {
         RemoteProject {
@@ -1327,7 +1331,7 @@ mod tests {
     }
 
     fn pull(local: &mut Repo, src: &Fake) -> Result<ProjectPull, Failure> {
-        pull_project(local, src, ALICE, album(src), None)
+        pull_project(local, src, at_alice(), album(src), None)
     }
 
     /// Alice has `album` with two versions on main and one more line.
@@ -1403,7 +1407,13 @@ mod tests {
         pull(&mut laptop, &src).unwrap();
         let relay = Fake::new(laptop, "album");
         let (_c, mut studio) = node("carol");
-        let preview = preview_pull(&studio, &relay, "laptop-key", album(&relay)).unwrap();
+        let preview = preview_pull(
+            &studio,
+            &relay,
+            &PubKey::for_test("laptop-key"),
+            album(&relay),
+        )
+        .unwrap();
         assert!(preview.nothing_of_its_own && preview.new_project);
         let r = pull(&mut studio, &relay).unwrap();
         assert!(r.nothing_of_its_own && !r.created && r.snapshots == 0);
@@ -1428,7 +1438,7 @@ mod tests {
         let (_a, src, _head) = alice();
         let (_b, mut bob) = node("bob");
         let before = object_count(&bob);
-        let p = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
+        let p = preview_pull(&bob, &src, &KEY, album(&src)).unwrap();
         assert!(p.new_project);
         assert_eq!(p.snapshots, 2);
         let lines: Vec<_> = p
@@ -1456,7 +1466,7 @@ mod tests {
             r.bytes
         );
 
-        let again = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
+        let again = preview_pull(&bob, &src, &KEY, album(&src)).unwrap();
         assert_eq!(
             (again.new_project, again.snapshots, again.chunks),
             (false, 0, 0)
@@ -1474,7 +1484,7 @@ mod tests {
             );
             a.commit(pid, "main", &m, by("alice", "third")).unwrap();
         }
-        let next = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
+        let next = preview_pull(&bob, &src, &KEY, album(&src)).unwrap();
         assert_eq!(next.snapshots, 1);
         let changed: Vec<_> = next
             .lines
@@ -1490,13 +1500,13 @@ mod tests {
         let (_a, src, _head) = alice();
         let (_b, mut bob) = node("bob");
         assert!(
-            !preview_pull(&bob, &src, KEY, album(&src))
+            !preview_pull(&bob, &src, &KEY, album(&src))
                 .unwrap()
                 .picture_differs
         );
         pull(&mut bob, &src).unwrap();
         assert!(
-            !preview_pull(&bob, &src, KEY, album(&src))
+            !preview_pull(&bob, &src, &KEY, album(&src))
                 .unwrap()
                 .picture_differs
         );
@@ -1506,7 +1516,7 @@ mod tests {
             a.reroll_plate(pid).unwrap();
         }
         let before = picture_of(&bob, &src.uid);
-        let p = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
+        let p = preview_pull(&bob, &src, &KEY, album(&src)).unwrap();
         assert!(p.picture_differs);
         assert_eq!(p.snapshots, 0);
         assert_eq!(
@@ -1522,7 +1532,7 @@ mod tests {
         ] {
             *src.picture.lock().unwrap() = quiet;
             assert!(
-                !preview_pull(&bob, &src, KEY, album(&src))
+                !preview_pull(&bob, &src, &KEY, album(&src))
                     .unwrap()
                     .picture_differs
             );
@@ -1533,7 +1543,7 @@ mod tests {
             PictureMerge::Replaced
         );
         assert!(
-            !preview_pull(&bob, &src, KEY, album(&src))
+            !preview_pull(&bob, &src, &KEY, album(&src))
                 .unwrap()
                 .picture_differs
         );
@@ -1543,11 +1553,11 @@ mod tests {
     fn a_pull_that_does_not_fit_is_refused_before_any_chunk_downloads() {
         let (_a, src, _head) = alice();
         let (_b, mut bob) = node("bob");
-        let err = pull_project(&mut bob, &src, ALICE, album(&src), Some(1000)).unwrap_err();
+        let err = pull_project(&mut bob, &src, at_alice(), album(&src), Some(1000)).unwrap_err();
         assert!(err.contains("not enough room"), "{err}");
         assert_eq!(src.chunk_requests.load(Ordering::SeqCst), 0);
         assert!(bob_has_nothing_of(&bob, &src.uid), "nothing was recorded");
-        let r = pull_project(&mut bob, &src, ALICE, album(&src), Some(10_000_000)).unwrap();
+        let r = pull_project(&mut bob, &src, at_alice(), album(&src), Some(10_000_000)).unwrap();
         assert_eq!(r.snapshots, 2);
     }
 
@@ -1759,10 +1769,16 @@ mod tests {
         // A different peer's key can't take over alice's mirror.
         let head = bob.line_head(pid, "alt-copy").unwrap().unwrap();
         assert!(bob
-            .set_mirror_line(pid, "main@alice", "main", "other-key", &head)
+            .set_mirror_line(
+                pid,
+                "main@alice",
+                "main",
+                &PubKey::for_test("other-key"),
+                &head
+            )
             .is_err());
         assert!(bob
-            .set_mirror_line(pid, "alt-copy", "alt-copy", KEY, &head)
+            .set_mirror_line(pid, "alt-copy", "alt-copy", &KEY, &head)
             .is_err());
     }
 
@@ -1893,7 +1909,7 @@ mod tests {
         let alice_key = src.repo.lock().unwrap().node_pubkey();
         assert_eq!(
             bob.signature_status(&[head]).unwrap()[&head],
-            SigStatus::UnknownKey(alice_key.clone())
+            SigStatus::UnknownKey(alice_key.to_string())
         );
         bob.add_peer("alice", &alice_key, None).unwrap();
         assert_eq!(
@@ -2175,7 +2191,7 @@ mod tests {
         let kept = bob.removals(pid).unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].kind, RemovalKind::LineDeleted);
-        assert_eq!(kept[0].peer_key, KEY);
+        assert_eq!(kept[0].peer_key, *KEY);
     }
 
     #[test]
@@ -2223,9 +2239,9 @@ mod tests {
         pull(&mut bob, &src).unwrap();
         let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
         let listed = src.projects().unwrap();
-        assert_empty!(note_unshared(&mut bob, ALICE, &listed).unwrap());
-        assert_eq!(note_unshared(&mut bob, ALICE, &[]).unwrap(), ["album"]);
-        assert_empty!(note_unshared(&mut bob, ALICE, &[]).unwrap());
+        assert_empty!(note_unshared(&mut bob, at_alice(), &listed).unwrap());
+        assert_eq!(note_unshared(&mut bob, at_alice(), &[]).unwrap(), ["album"]);
+        assert_empty!(note_unshared(&mut bob, at_alice(), &[]).unwrap());
         assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
         assert!(bob.manifest_of(&head).is_ok());
         let kept = bob.removals(pid).unwrap();
@@ -2238,7 +2254,7 @@ mod tests {
     }
 
     fn peer_ref(kind: PeerKind) -> PeerRef<'static> {
-        PeerRef { kind, ..ALICE }
+        PeerRef { kind, ..at_alice() }
     }
 
     fn pull_as(local: &mut Repo, src: &Fake, kind: PeerKind) -> ProjectPull {
@@ -2263,7 +2279,7 @@ mod tests {
         _dirs: Vec<TempDir>,
         src: Fake,
         alex_on: [String; 2],
-        a_key: String,
+        a_key: PubKey,
         eve: UserId,
         b: Repo,
         c: Repo,
@@ -2283,7 +2299,7 @@ mod tests {
         a.set_member_by_id(pid, eve, Access::Editor).unwrap();
         let m = manifest(&a, &[("notes.txt", b"v1".to_vec())]);
         a.commit(pid, "main", &m, by("alex", "first")).unwrap();
-        let a_key = a.identity_of(alex).unwrap().0;
+        let a_key = PubKey::for_test(&a.identity_of(alex).unwrap().0);
         let src = Fake::new(a, "album");
         let mut names = Vec::new();
         let mut make = |name: &str| {
@@ -2327,8 +2343,8 @@ mod tests {
         );
         let pid = t.b.project_id("album").unwrap();
         assert_eq!(
-            t.b.claims_via(pid, KEY).unwrap(),
-            [(t.a_key.clone(), t.eve.at_home())]
+            t.b.claims_via(pid, &KEY).unwrap(),
+            [(t.a_key.to_string(), t.eve.at_home())]
         );
 
         // C is someone else's node: only the owners come, and eve is not even named to it.
@@ -2338,7 +2354,7 @@ mod tests {
         assert_eq!(access_of(&t.c, "album", &t.alex_on[1]), Access::Owner);
         assert_eq!(access_of(&t.c, "album", "cee-admin"), Access::Viewer);
         let pid_c = t.c.project_id("album").unwrap();
-        assert_empty!(t.c.claims_via(pid_c, KEY).unwrap());
+        assert_empty!(t.c.claims_via(pid_c, &KEY).unwrap());
 
         let id = |r: &Repo, n: &str| {
             r.identity_of(r.user_by_name(n).unwrap().unwrap().id)
@@ -2421,7 +2437,7 @@ mod tests {
         }
         let r = pull_as(&mut t.c, &t.src, PeerKind::Other);
         assert_eq!(r.access, AccessChange::default());
-        assert_empty!(t.c.claims_via(pid_c, KEY).unwrap());
+        assert_empty!(t.c.claims_via(pid_c, &KEY).unwrap());
         assert_eq!(t.c.owners(pid_c).unwrap().len(), 1);
     }
 

@@ -4,7 +4,7 @@
 use super::peers::Peer;
 use super::{Repo, RepoError, Result};
 use crate::db::to_sql_int;
-use crate::identity::{key_alg, verify_binding, Alg, Binding};
+use crate::identity::{key_alg, verify_binding, Alg, Binding, PubKey};
 use rusqlite::{params, OptionalExtension, Transaction};
 
 /// Every place a peer's name is kept, rewritten in one transaction when it binds. Labels and
@@ -32,7 +32,7 @@ pub enum Bound {
     Stranger,
 }
 
-pub(super) fn pin_paired_key(tx: &Transaction, node: &str, now: i64) -> Result<()> {
+pub(super) fn pin_paired_key(tx: &Transaction, node: &PubKey, now: i64) -> Result<()> {
     tx.execute(
         "INSERT OR IGNORE INTO node_keys (node, pubkey, pinned_at, how) VALUES (?1, ?1, ?2, 'paired')",
         params![node, now],
@@ -40,7 +40,7 @@ pub(super) fn pin_paired_key(tx: &Transaction, node: &str, now: i64) -> Result<(
     Ok(())
 }
 
-pub(super) fn forget_keys(tx: &Transaction, node: &str) -> Result<()> {
+pub(super) fn forget_keys(tx: &Transaction, node: &PubKey) -> Result<()> {
     tx.execute("DELETE FROM node_keys WHERE node = ?1", params![node])?;
     Ok(())
 }
@@ -54,7 +54,7 @@ impl Repo {
         node: &crate::identity::NodeKey,
         url: Option<&str>,
     ) -> Result<Peer> {
-        self.add_peer(name, &node.public_hex(), url)?;
+        self.add_peer(name, &node.public_key(), url)?;
         match self.accept_binding(&node.binding())? {
             Bound::Now(p) | Bound::Already(p) => Ok(p),
             Bound::Stranger => Err(RepoError::NotFound(name.to_owned())),
@@ -84,14 +84,14 @@ impl Repo {
     }
 
     /// The Ed25519 key `p` signs with: how a node is named to other nodes.
-    pub fn wire_key(&self, p: &Peer) -> Result<String> {
+    pub fn wire_key(&self, p: &Peer) -> Result<PubKey> {
         Ok(self
             .peer_key(&p.pubkey, Alg::Ed25519)?
-            .unwrap_or_else(|| p.pubkey.clone()))
+            .map_or_else(|| p.pubkey.clone(), PubKey::stored))
     }
 
     /// Every paired node with the Ed25519 key it signs with.
-    pub fn peers_with_wire_keys(&self) -> Result<Vec<(super::Peer, String)>> {
+    pub fn peers_with_wire_keys(&self) -> Result<Vec<(super::Peer, PubKey)>> {
         self.list_peers()?
             .into_iter()
             .map(|p| {
@@ -145,7 +145,7 @@ impl Repo {
             return Ok(Bound::Stranger);
         };
         if let Some(pinned) = self.peer_key(&peer.pubkey, Alg::MlDsa87)? {
-            if pinned != b.mldsa87 || peer.pubkey != b.id {
+            if pinned != b.mldsa87 || *peer.pubkey != *b.id {
                 return Err(RepoError::Invalid(format!(
                     "{} sent a different ML-DSA key from the one pinned here; unpair and pair it again \
                      if its keys really changed",
@@ -183,7 +183,7 @@ mod tests {
     fn a_binding_pins_the_ml_dsa_key_and_renames_the_peer_everywhere() {
         let (_d, mut r) = repo();
         let friend = NodeKey::generate();
-        let old = friend.public_hex();
+        let old = friend.public_key();
         r.add_peer("friend", &old, None).unwrap();
         let pid = r.create_project("album").unwrap();
         r.conn
@@ -203,14 +203,20 @@ mod tests {
             panic!("not bound")
         };
         let id = friend.id();
-        assert_eq!(p.pubkey, id);
+        assert_eq!(&*p.pubkey, id);
         assert_eq!(
             r.peer_key(&id, Alg::MlDsa87).unwrap(),
             Some(friend.pq_public())
         );
-        assert_eq!(r.peer_key(&id, Alg::Ed25519).unwrap(), Some(old.clone()));
+        assert_eq!(
+            r.peer_key(&id, Alg::Ed25519).unwrap(),
+            Some(old.to_string())
+        );
         // Requests still name it by its Ed25519 key, and find it.
-        assert_eq!(r.peer_by_signing_key(&old).unwrap().unwrap().pubkey, id);
+        assert_eq!(
+            r.peer_by_signing_key(&old).unwrap().unwrap().pubkey,
+            PubKey::for_test(&id)
+        );
         assert_eq!(r.node_name(&old).unwrap(), id);
         let count = |sql: &str| -> i64 { r.conn.query_row(sql, [&id], |x| x.get(0)).unwrap() };
         assert_eq!(
@@ -239,7 +245,7 @@ mod tests {
     fn a_binding_that_does_not_check_out_changes_nothing() {
         let (_d, mut r) = repo();
         let friend = NodeKey::generate();
-        r.add_peer("friend", &friend.public_hex(), None).unwrap();
+        r.add_peer("friend", &friend.public_key(), None).unwrap();
         let good = friend.binding();
         let mutants = [
             Binding {
@@ -265,7 +271,7 @@ mod tests {
         }
         assert_eq!(
             r.peer_by_name("friend").unwrap().pubkey,
-            friend.public_hex()
+            friend.public_key()
         );
         assert_eq!(
             r.accept_binding(&NodeKey::generate().binding()).unwrap(),
@@ -277,7 +283,7 @@ mod tests {
     fn a_pinned_ml_dsa_key_cannot_be_swapped_by_a_second_binding() {
         let (_d, mut r) = repo();
         let friend = NodeKey::generate();
-        r.add_peer("friend", &friend.public_hex(), None).unwrap();
+        r.add_peer("friend", &friend.public_key(), None).unwrap();
         r.accept_binding(&friend.binding()).unwrap();
         // Someone holding only the Ed25519 secret (say, once Ed25519 is broken) makes a key of
         // their own and binds it: the binding verifies, but the pinned key wins.
@@ -309,11 +315,11 @@ mod tests {
         // The other node pairs the other way round, naming itself differently: same record.
         let invite = r.create_peer_invite().unwrap();
         let secret = crate::repo::pairing_secret(&invite);
-        let proof = crate::repo::pairing_proof(&secret, &friend.public_hex());
+        let proof = crate::repo::pairing_proof(&secret, &friend.public_key());
         let (peer, _) = r
             .pair_with_proof(
                 &proof,
-                &friend.public_hex(),
+                &friend.public_key(),
                 "friendnode",
                 Some("http://10.0.0.2:9000"),
             )
@@ -327,18 +333,18 @@ mod tests {
         assert_eq!(r.peer_projects(first.id).unwrap().len(), 1);
         // The code was spent all the same.
         assert!(r
-            .pair_with_proof(&proof, &friend.public_hex(), "friendnode", None)
+            .pair_with_proof(&proof, &friend.public_key(), "friendnode", None)
             .unwrap()
             .is_none());
 
         // Joining it from this side finds it too, and an address it did not bring is kept.
-        let (peer, paired) = r.pair_peer("other", &friend.public_hex(), None).unwrap();
+        let (peer, paired) = r.pair_peer("other", &friend.public_key(), None).unwrap();
         assert_eq!((peer.id, paired), (first.id, crate::repo::Paired::Already));
         assert_eq!(peer.url.as_deref(), Some("http://10.0.0.2:9000"));
         // A different node asking for a taken name is still refused.
         let stranger = NodeKey::generate();
         assert!(matches!(
-            r.pair_peer("friend", &stranger.public_hex(), None),
+            r.pair_peer("friend", &stranger.public_key(), None),
             Err(RepoError::AlreadyExists(_))
         ));
     }
@@ -347,12 +353,12 @@ mod tests {
     fn unpairing_forgets_the_pinned_keys() {
         let (_d, mut r) = repo();
         let friend = NodeKey::generate();
-        r.add_peer("friend", &friend.public_hex(), None).unwrap();
+        r.add_peer("friend", &friend.public_key(), None).unwrap();
         r.accept_binding(&friend.binding()).unwrap();
         r.remove_peer("friend").unwrap();
-        assert_eq!(r.peer_by_signing_key(&friend.public_hex()).unwrap(), None);
+        assert_eq!(r.peer_by_signing_key(&friend.public_key()).unwrap(), None);
         // Pairing again starts from the Ed25519 key, as at first.
-        r.add_peer("friend", &friend.public_hex(), None).unwrap();
+        r.add_peer("friend", &friend.public_key(), None).unwrap();
         assert!(matches!(
             r.accept_binding(&friend.binding()).unwrap(),
             Bound::Now(_)

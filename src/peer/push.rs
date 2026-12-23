@@ -806,13 +806,15 @@ impl Sink for HttpSink<'_> {
 mod tests {
     use super::super::testkit::{manifest, node, noise};
     use super::*;
+    use crate::identity::PubKey;
     use crate::repo::testkit::by;
 
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
     use tempfile::TempDir;
 
-    const SENDER_KEY: &str = "pk-of-alex";
+    static SENDER_KEY: std::sync::LazyLock<PubKey> =
+        std::sync::LazyLock::new(|| PubKey::for_test("pk-of-alex"));
 
     /// The receiving node, in memory: the same checks the server runs.
     struct Receiver {
@@ -894,7 +896,7 @@ mod tests {
                 self.pid,
                 PeerRef {
                     name: "alex",
-                    pubkey: SENDER_KEY,
+                    pubkey: &SENDER_KEY,
                     kind: crate::repo::PeerKind::Other,
                 },
                 body,
@@ -1282,7 +1284,7 @@ mod tests {
             ..Default::default()
         };
         assert_empty!(verified_signatures(&future, &|_| true).unwrap());
-        let key = crate::identity::NodeKey::generate().public_hex();
+        let key = crate::identity::NodeKey::generate().public_key();
         let forged = FinishBody {
             signatures: vec![sig(&key)],
             ..Default::default()

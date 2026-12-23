@@ -100,8 +100,8 @@ impl Repo {
     }
 
     #[cfg(test)]
-    pub fn node_pubkey(&self) -> String {
-        self.node.public_hex()
+    pub fn node_pubkey(&self) -> crate::identity::PubKey {
+        self.node.public_key()
     }
 
     /// Both of this node's signing keys, sorted.
@@ -263,7 +263,7 @@ mod tests {
             .map(|s| s.0)
             .collect();
         signers.sort();
-        let mut both = vec![r.node_pubkey(), r.node.pq_public()];
+        let mut both = vec![r.node_pubkey().to_string(), r.node.pq_public()];
         both.sort();
         assert_eq!(signers, both, "Ed25519 and ML-DSA-87");
         assert_empty!(r.bad_signatures(&[a, b]).unwrap());
@@ -311,7 +311,7 @@ mod tests {
         let id = commit(&mut r, pid, b"one");
         let friend = NodeKey::generate();
         let stranger = NodeKey::generate();
-        r.add_peer("friend", &friend.public_hex(), None).unwrap();
+        r.add_peer("friend", &friend.public_key(), None).unwrap();
         let hex = id.to_hex();
 
         let bad = (id, friend.public_hex(), stranger.sign_snapshot(&hex));
@@ -352,7 +352,7 @@ mod tests {
     fn a_peers_signature_alone_shows_the_peer_and_damage_is_noticed() {
         let (_d, mut r) = repo();
         let friend = NodeKey::generate();
-        r.add_peer("friend", &friend.public_hex(), None).unwrap();
+        r.add_peer("friend", &friend.public_key(), None).unwrap();
         let id = Hash::of(b"theirs");
         r.import_signatures(&[(id, friend.public_hex(), friend.sign_snapshot(&id.to_hex()))])
             .unwrap();
@@ -372,7 +372,7 @@ mod tests {
     fn a_bound_peers_signatures_by_either_key_name_the_peer() {
         let (_d, mut r) = repo();
         let friend = NodeKey::generate();
-        r.add_peer("friend", &friend.public_hex(), None).unwrap();
+        r.add_peer("friend", &friend.public_key(), None).unwrap();
         r.accept_binding(&friend.binding()).unwrap();
         let (ed, pq) = (Hash::of(b"ed"), Hash::of(b"pq"));
         r.import_signatures(&[

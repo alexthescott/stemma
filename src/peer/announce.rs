@@ -1,7 +1,7 @@
 //! Telling paired nodes where this one can be reached, at start and when its addresses change.
 //! why: docs/hosting.md (`POST /api/peer/addresses`).
 
-use crate::identity::{NodeKey, SignFor};
+use crate::identity::{NodeKey, PubKey, SignFor};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
 use crate::net::reach::{reach_of, Reach};
@@ -35,7 +35,7 @@ pub fn address_to_keep(current: Option<&str>, given: &[String]) -> Option<String
 pub fn announce(
     key: &NodeKey,
     peer_url: &str,
-    peer_key: &str,
+    peer_key: &PubKey,
     addresses: &[String],
 ) -> Result<(), String> {
     let server = parse_server_url(peer_url).map_err(|e| e.to_string())?;

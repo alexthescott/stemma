@@ -1,5 +1,6 @@
 use super::tests::*;
 use crate::identity::signin::HomeUser;
+use crate::identity::PubKey;
 use crate::identity::{
     NodeKey, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS, MAX_SKEW_SECS,
     PAIRING_AUDIENCE,
@@ -74,7 +75,7 @@ async fn binding_pins_the_peers_ml_dsa_key_and_from_then_on_it_is_required() {
         .with_read(|r| r.peer_by_name("bob"))
         .await
         .unwrap();
-    assert_eq!(peer.pubkey, bob.id(), "known here by its id now");
+    assert_eq!(&*peer.pubkey, bob.id(), "known here by its id now");
 
     assert_eq!(
         call(&w.env, &bob, "GET", "/api/peer/hello", None)
@@ -236,7 +237,7 @@ async fn pair(w: &World, key: &NodeKey, name: &str, code: &str) -> Reply {
         "POST",
         "/api/peer/pair",
         Some(json!({
-            "proof": crate::repo::pairing_proof(&crate::repo::pairing_secret(code), &key.public_hex()),
+            "proof": crate::repo::pairing_proof(&crate::repo::pairing_secret(code), &key.public_key()),
             "name": name
         })),
     )
@@ -255,14 +256,14 @@ async fn pairing_exchanges_keys_and_proves_the_code() {
         String::from_utf8_lossy(&r.body)
     );
     let j = r.json();
-    let theirs = j["pubkey"].as_str().unwrap();
+    let theirs = &PubKey::parse(j["pubkey"].as_str().unwrap()).unwrap();
     // The answer carries a proof only a holder of the code could make.
     assert_eq!(
         j["mac"],
         pairing_mac(
             &crate::repo::pairing_secret(&w.code),
             theirs,
-            &bob.public_hex()
+            &bob.public_key()
         )
     );
     assert_ne!(
@@ -270,12 +271,12 @@ async fn pairing_exchanges_keys_and_proves_the_code() {
         pairing_mac(
             &crate::repo::pairing_secret("some other code"),
             theirs,
-            &bob.public_hex()
+            &bob.public_key()
         )
     );
     let repo = Repo::open(&w.env.dd).unwrap();
     assert_eq!(
-        repo.peer_by_key(&bob.public_hex()).unwrap().unwrap().name,
+        repo.peer_by_key(&bob.public_key()).unwrap().unwrap().name,
         "bob"
     );
 }
@@ -296,7 +297,7 @@ async fn a_pairing_code_cannot_be_reused_or_guessed() {
         StatusCode::FORBIDDEN
     );
     let repo = Repo::open(&w.env.dd).unwrap();
-    assert!(repo.peer_by_key(&eve.public_hex()).unwrap().is_none());
+    assert!(repo.peer_by_key(&eve.public_key()).unwrap().is_none());
 }
 
 #[tokio::test]
@@ -773,9 +774,13 @@ fn mirror_env() -> Env {
         let v1 = head(r, pid, b"one", "v1");
         r.fork_line(pid, "main", "old").unwrap();
         let v2 = head(r, pid, b"two", "v2");
-        r.add_peer("alice", &"ab".repeat(32), Some("http://127.0.0.1:1"))
-            .unwrap();
-        let key = "ab".repeat(32);
+        r.add_peer(
+            "alice",
+            &PubKey::for_test(&"ab".repeat(32)),
+            Some("http://127.0.0.1:1"),
+        )
+        .unwrap();
+        let key = PubKey::for_test(&"ab".repeat(32));
         // alice's main is behind ours, her `old` is ahead of our `old`, `feat` is new to us.
         r.set_mirror_line(pid, "main@alice", "main", &key, &v1)
             .unwrap();
@@ -910,7 +915,7 @@ async fn signatures_are_served_only_for_shared_snapshots() {
     assert_eq!(sigs.len(), 1);
     assert_eq!(sigs[0]["snapshot"], s.album_head);
     let key = Repo::open(&s.env.dd).unwrap().node_pubkey();
-    assert_eq!(sigs[0]["signer"], key);
+    assert_eq!(sigs[0]["signer"], *key);
     assert!(crate::identity::verify_snapshot(
         &key,
         &s.album_head,
@@ -968,7 +973,7 @@ async fn the_log_says_who_vouches_for_each_version() {
             stranger.sign_snapshot(&sid.to_hex()),
         )])
         .unwrap();
-        let key = "ab".repeat(32);
+        let key = PubKey::for_test(&"ab".repeat(32));
         repo.set_mirror_line(pid, "s@alice", "s", &key, &sid)
             .unwrap();
         repo.set_mirror_line(pid, "u@alice", "u", &key, &uid)
@@ -979,7 +984,7 @@ async fn the_log_says_who_vouches_for_each_version() {
     assert_eq!(sig["state"], "unknown_key");
     assert_eq!(
         sig["fingerprint"],
-        crate::identity::fingerprint(&stranger.public_hex())
+        crate::identity::fingerprint(&stranger.public_key())
     );
     let r = get(&e.app, "/api/projects/album/log?line=u@alice", &tok).await;
     assert_eq!(r.json()["snapshots"][0]["signature"]["state"], "unsigned");
@@ -1305,7 +1310,7 @@ async fn only_paired_nodes_may_send_large_bodies() {
 async fn a_request_signed_for_another_node_is_refused() {
     let w = world();
     let bob = paired(&w).await;
-    let other_node = NodeKey::generate().public_hex();
+    let other_node = NodeKey::generate().public_key();
     let h = bob.sign_request("GET", "/api/peer/hello", b"", now(), &other_node);
     let r = send(
         &w.env.app,
@@ -1374,12 +1379,12 @@ async fn nobody_can_make_this_node_read_a_body_before_proving_who_they_are() {
     // Someone who knows Bob's public key, but cannot sign as him.
     let forger = NodeKey::generate();
     assert_eq!(
-        answer_to_endless_body(&w, &forger, &bob.public_hex()).await,
+        answer_to_endless_body(&w, &forger, &bob.public_key()).await,
         StatusCode::UNAUTHORIZED
     );
     let stranger = NodeKey::generate();
     assert_eq!(
-        answer_to_endless_body(&w, &stranger, &stranger.public_hex()).await,
+        answer_to_endless_body(&w, &stranger, &stranger.public_key()).await,
         StatusCode::FORBIDDEN
     );
 }
@@ -1450,11 +1455,11 @@ async fn a_paired_node_signs_out_only_the_people_it_vouched_for() {
     let (mine, theirs) = {
         let mut r = Repo::open(&w.env.dd).unwrap();
         let (mine, _) = r
-            .linked_user(&bob.public_hex(), HomeUser::new(7), "alex", "bob")
+            .linked_user(&bob.public_key(), HomeUser::new(7), "alex", "bob")
             .unwrap();
         // Another node's account with the same id there is someone else.
         let (theirs, _) = r
-            .linked_user(&other.public_hex(), HomeUser::new(7), "alex", "carol")
+            .linked_user(&other.public_key(), HomeUser::new(7), "alex", "carol")
             .unwrap();
         r.create_session(mine, "s-mine", u64::MAX / 2).unwrap();
         r.create_session(theirs, "s-theirs", u64::MAX / 2).unwrap();
@@ -1507,8 +1512,10 @@ async fn only_a_project_admin_chooses_which_nodes_may_clone_and_push() {
     let w = super::access_tests::world().await;
     {
         let mut r = Repo::open(&w.e.dd).unwrap();
-        r.add_peer("bob", &"ab".repeat(32), None).unwrap();
-        r.add_peer("carol", &"cd".repeat(32), None).unwrap();
+        r.add_peer("bob", &PubKey::for_test(&"ab".repeat(32)), None)
+            .unwrap();
+        r.add_peer("carol", &PubKey::for_test(&"cd".repeat(32)), None)
+            .unwrap();
         // One person's own node: cloning is on by default.
         r.set_peer_kind("carol", crate::repo::PeerKind::Same)
             .unwrap();
@@ -1800,7 +1807,7 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
         }
     };
     let req = |purpose: Option<&str>, at: u64| {
-        signin::request_for(&bob, &home.public_hex(), "http://b.test", "n", at, purpose)
+        signin::request_for(&bob, &home.public_key(), "http://b.test", "n", at, purpose)
     };
 
     // Forged: signed by some other node's key while claiming to be the home node.
@@ -1829,7 +1836,7 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
         &home,
         &signin::request_for(
             &carol,
-            &home.public_hex(),
+            &home.public_key(),
             "http://c.test",
             "n",
             now(),

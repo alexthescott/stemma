@@ -1,6 +1,6 @@
 use super::CliResult;
-use crate::identity::SignFor;
 use crate::identity::{fingerprint, NodeKey};
+use crate::identity::{PubKey, SignFor};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
 use crate::peer::pull::{preview_pull, HttpSource, ProjectPull, RemoteProject, Source};
@@ -467,7 +467,7 @@ fn connect(dd: &DataDir, repo: &Repo, peer: &str) -> Result<Reached, Box<dyn std
     check_transport(&server)?;
     if let Some(announced) = crate::peer::pairing::announced_key(url) {
         let pinned = repo.wire_key(&p)?;
-        if announced != pinned {
+        if *announced != *pinned {
             return Err(
                 crate::peer::pairing::key_changed(&p.name, url, &pinned, &announced).into(),
             );
@@ -814,7 +814,7 @@ enum Behind {
 }
 
 /// The key of the peer named `peer`, or `None` for every peer.
-fn peer_key(repo: &Repo, peer: Option<&str>) -> Result<Option<String>, Box<dyn std::error::Error>> {
+fn peer_key(repo: &Repo, peer: Option<&str>) -> Result<Option<PubKey>, Box<dyn std::error::Error>> {
     Ok(match peer {
         Some(p) => Some(repo.peer_by_name(p)?.pubkey),
         None => None,
@@ -881,7 +881,7 @@ fn print_status(repo: &mut Repo, peer: Option<&str>, behind: Behind) -> CliResul
 }
 
 /// What the other node removed (kept here) until a project admin dismisses it.
-fn print_removals(repo: &mut Repo, project: ProjectId, key: Option<&String>) -> CliResult {
+fn print_removals(repo: &mut Repo, project: ProjectId, key: Option<&PubKey>) -> CliResult {
     for r in repo.removals(project)? {
         if key.is_some_and(|k| *k != r.peer_key) {
             continue;

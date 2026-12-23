@@ -89,7 +89,7 @@ async fn finish(b: &Env, assertion: &str, state: Option<&str>) -> Reply {
 #[tokio::test]
 async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
     let (a, b) = pair(true).await;
-    let ka = a.state.node().public_hex();
+    let ka = a.state.node().public_key();
     let homes = send(&b.app, Method::GET, "/api/signin/homes", Req::default())
         .await
         .json();
@@ -167,7 +167,7 @@ async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
 #[tokio::test]
 async fn an_assertion_only_works_in_the_browser_that_asked_and_at_the_node_it_names() {
     let (a, b) = pair(true).await;
-    let ka = a.state.node().public_hex();
+    let ka = a.state.node().public_key();
     let s = start(&b, &ka).await;
     let cookie = state_cookie(&s);
     let go = s.json()["go"].as_str().unwrap().to_owned();
@@ -202,7 +202,7 @@ async fn an_assertion_only_works_in_the_browser_that_asked_and_at_the_node_it_na
 #[tokio::test]
 async fn nothing_happens_unless_b_lets_a_sign_people_in() {
     let (a, b) = pair(false).await;
-    let ka = a.state.node().public_hex();
+    let ka = a.state.node().public_key();
     let homes = send(&b.app, Method::GET, "/api/signin/homes", Req::default())
         .await
         .json();
@@ -242,7 +242,7 @@ async fn a_node_vouches_only_for_requests_from_nodes_it_is_paired_with() {
         })
         .await
         .unwrap();
-    let s = start(&stranger, &a.state.node().public_hex()).await;
+    let s = start(&stranger, &a.state.node().public_key()).await;
     let go = s.json()["go"].as_str().unwrap().to_owned();
     let v = vouch(&a, after(&go, "/#/vouch/")).await;
     assert_eq!(
@@ -273,7 +273,7 @@ async fn a_new_password_at_home_signs_the_person_out_here_too() {
         .await
         .unwrap();
 
-    let ka = a.state.node().public_hex();
+    let ka = a.state.node().public_key();
     let s = start(&b, &ka).await;
     let cookie = state_cookie(&s);
     let go = s.json()["go"].as_str().unwrap().to_owned();
@@ -554,7 +554,7 @@ async fn a_pairing_agreement_is_never_a_sign_in_and_a_sign_in_is_never_a_pairing
         .with_repo(|r| r.set_peer_signin("mac", true))
         .await
         .unwrap();
-    let ka = a.state.node().public_hex();
+    let ka = a.state.node().public_key();
     let s = start(&b, &ka).await;
     let go = s.json()["go"].as_str().unwrap().to_owned();
     let plain = vouch(&a, after(&go, "/#/vouch/")).await.json()["go"]
@@ -613,7 +613,7 @@ async fn pairing_starts_only_at_the_node_and_needs_an_address_to_send_the_browse
 /// Signs the person in at B through A, from a browser that says it is at `host`.
 async fn sign_in_from(a: &Env, b: &Env, host: &'static str) -> Reply {
     let origin = format!("http://{host}");
-    let ka = a.state.node().public_hex();
+    let ka = a.state.node().public_key();
     let s = send(
         &b.app,
         Method::POST,
@@ -792,7 +792,7 @@ async fn a_member_moves_their_account_home_to_their_own_node() {
         try_login(&a.app, "henry", HENRY_PW).await.status,
         StatusCode::UNAUTHORIZED
     );
-    let kb = b.state.node().public_hex();
+    let kb = b.state.node().public_key();
     let (id, name, tokens, offered) = a
         .state
         .with_repo(move |r| {

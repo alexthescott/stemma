@@ -2,11 +2,16 @@ use super::testkit::repo;
 use super::*;
 use crate::db::MIGRATIONS;
 use crate::identity::signin::HomeUser;
+use crate::identity::PubKey;
 use crate::repo::UserId;
 use tempfile::TempDir;
 
-const KEY_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const KEY_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+static KEY_A: std::sync::LazyLock<PubKey> = std::sync::LazyLock::new(|| {
+    PubKey::for_test("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+});
+static KEY_B: std::sync::LazyLock<PubKey> = std::sync::LazyLock::new(|| {
+    PubKey::for_test("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+});
 
 fn member(user_id: UserId) -> Who {
     Who {
@@ -26,7 +31,7 @@ fn v26_applies_to_a_v25_database_and_keeps_what_was_there() {
     conn.pragma_update(None, "user_version", 25).unwrap();
     conn.execute(
         "INSERT INTO peers (name, pubkey, created_at) VALUES ('old', ?1, 1)",
-        [KEY_A],
+        [&*KEY_A],
     )
     .unwrap();
     conn.execute(
@@ -67,7 +72,7 @@ fn v26_applies_to_a_v25_database_and_keeps_what_was_there() {
 #[test]
 fn cloning_defaults_follow_the_kind_and_an_explicit_switch_wins() {
     let (_t, mut r) = repo();
-    r.add_peer("bob", KEY_A, None).unwrap();
+    r.add_peer("bob", &KEY_A, None).unwrap();
     assert!(!r.cloning_allowed("bob").unwrap(), "off between two people");
     r.set_peer_kind("bob", PeerKind::Same).unwrap();
     assert!(
@@ -99,18 +104,18 @@ fn a_person_is_their_home_node_and_account_id_never_a_name() {
     assert_eq!(own.1, local.at_home());
     assert_eq!(r.user_for_identity(&own.0, own.1).unwrap(), Some(local));
     let (vouched, _) = r
-        .linked_user(KEY_A, HomeUser::new(7), "alex", "macmini")
+        .linked_user(&KEY_A, HomeUser::new(7), "alex", "macmini")
         .unwrap();
     assert_eq!(
         r.identity_of(vouched).unwrap(),
-        (KEY_A.to_owned(), HomeUser::new(7))
+        (KEY_A.to_string(), HomeUser::new(7))
     );
     assert_eq!(
-        r.user_for_identity(KEY_A, HomeUser::new(7)).unwrap(),
+        r.user_for_identity(&KEY_A, HomeUser::new(7)).unwrap(),
         Some(vouched)
     );
-    assert_eq!(r.user_for_identity(KEY_A, HomeUser::new(8)).unwrap(), None);
-    assert_eq!(r.user_for_identity(KEY_B, HomeUser::new(7)).unwrap(), None);
+    assert_eq!(r.user_for_identity(&KEY_A, HomeUser::new(8)).unwrap(), None);
+    assert_eq!(r.user_for_identity(&KEY_B, HomeUser::new(7)).unwrap(), None);
     assert_eq!(
         r.user_for_identity(&own.0, vouched.at_home()).unwrap(),
         None
@@ -124,10 +129,10 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
         .create_user_with_role("alex", "$argon2id$x", Role::Admin)
         .unwrap();
     let (guest, _) = r
-        .linked_user(KEY_A, HomeUser::new(7), "guest", "macmini")
+        .linked_user(&KEY_A, HomeUser::new(7), "guest", "macmini")
         .unwrap();
     let (other, _) = r
-        .linked_user(KEY_A, HomeUser::new(8), "other", "macmini")
+        .linked_user(&KEY_A, HomeUser::new(8), "other", "macmini")
         .unwrap();
     let pid = r.create_project("album").unwrap();
     r.set_creator(pid, admin).unwrap();
@@ -135,30 +140,38 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
 
     // A grant made here wins over what a peer says.
     r.set_member_by_id(pid, other, Access::Viewer).unwrap();
-    assert!(!r.set_member_via(pid, other, Access::Editor, KEY_A).unwrap());
+    assert!(!r
+        .set_member_via(pid, other, Access::Editor, &KEY_A)
+        .unwrap());
     assert_eq!(r.access(pid, member(other)).unwrap(), Access::Viewer);
-    assert!(!r.remove_member_via(pid, other, KEY_A).unwrap());
+    assert!(!r.remove_member_via(pid, other, &KEY_A).unwrap());
     assert_eq!(r.access(pid, member(other)).unwrap(), Access::Viewer);
 
-    assert!(r.set_member_via(pid, guest, Access::Editor, KEY_A).unwrap());
+    assert!(r
+        .set_member_via(pid, guest, Access::Editor, &KEY_A)
+        .unwrap());
     assert_eq!(
-        r.members_via(pid, KEY_A).unwrap(),
+        r.members_via(pid, &KEY_A).unwrap(),
         [(guest, Access::Editor)]
     );
-    assert!(r.set_member_via(pid, guest, Access::Viewer, KEY_A).unwrap());
+    assert!(r
+        .set_member_via(pid, guest, Access::Viewer, &KEY_A)
+        .unwrap());
     assert_eq!(r.access(pid, member(guest)).unwrap(), Access::Viewer);
-    assert!(r.remove_member_via(pid, guest, KEY_A).unwrap());
+    assert!(r.remove_member_via(pid, guest, &KEY_A).unwrap());
     assert_eq!(r.access(pid, member(guest)).unwrap(), Access::None);
 
     // The creator is never lowered or removed, even if the grant is marked as carried.
     r.conn
         .execute(
             "UPDATE project_members SET via_peer = ?1 WHERE user_id = ?2",
-            params![KEY_A, admin],
+            params![*KEY_A, admin],
         )
         .unwrap();
-    assert!(!r.set_member_via(pid, admin, Access::Viewer, KEY_A).unwrap());
-    assert!(!r.remove_member_via(pid, admin, KEY_A).unwrap());
+    assert!(!r
+        .set_member_via(pid, admin, Access::Viewer, &KEY_A)
+        .unwrap());
+    assert!(!r.remove_member_via(pid, admin, &KEY_A).unwrap());
     assert_eq!(
         r.access(
             pid,
@@ -174,7 +187,7 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
     r.conn
         .execute("UPDATE projects SET created_by = NULL WHERE id = ?1", [pid])
         .unwrap();
-    assert!(!r.remove_member_via(pid, admin, KEY_A).unwrap());
+    assert!(!r.remove_member_via(pid, admin, &KEY_A).unwrap());
     assert_eq!(
         r.access(
             pid,
@@ -195,7 +208,7 @@ fn access_waiting_for_a_person_arrives_the_first_time_they_sign_in() {
         .unwrap();
     let pid = r.create_project("album").unwrap();
     let claim = |home_user, name, access| Claim {
-        home_node: KEY_A,
+        home_node: &KEY_A,
         home_user,
         name,
         access,
@@ -203,35 +216,35 @@ fn access_waiting_for_a_person_arrives_the_first_time_they_sign_in() {
     r.add_claim(
         pid,
         &claim(HomeUser::new(7), "guest", Access::Editor),
-        KEY_B,
+        &KEY_B,
     )
     .unwrap();
     r.add_claim(
         pid,
         &claim(HomeUser::new(7), "guest", Access::Viewer),
-        KEY_B,
+        &KEY_B,
     )
     .unwrap(); // replaces
     r.add_claim(
         pid,
         &claim(HomeUser::new(9), "someone else", Access::Owner),
-        KEY_B,
+        &KEY_B,
     )
     .unwrap();
-    assert_eq!(r.claims_via(pid, KEY_B).unwrap().len(), 2);
+    assert_eq!(r.claims_via(pid, &KEY_B).unwrap().len(), 2);
     let (id, _) = r
-        .linked_user(KEY_A, HomeUser::new(7), "guest", "macmini")
+        .linked_user(&KEY_A, HomeUser::new(7), "guest", "macmini")
         .unwrap();
     assert_eq!(r.access(pid, member(id)).unwrap(), Access::Viewer);
-    assert_eq!(r.members_via(pid, KEY_B).unwrap(), [(id, Access::Viewer)]);
+    assert_eq!(r.members_via(pid, &KEY_B).unwrap(), [(id, Access::Viewer)]);
     assert_eq!(
-        r.claims_via(pid, KEY_B).unwrap(),
-        [(KEY_A.to_owned(), HomeUser::new(9))],
+        r.claims_via(pid, &KEY_B).unwrap(),
+        [(KEY_A.to_string(), HomeUser::new(9))],
         "only theirs was used"
     );
-    r.linked_user(KEY_A, HomeUser::new(7), "guest", "macmini")
+    r.linked_user(&KEY_A, HomeUser::new(7), "guest", "macmini")
         .unwrap();
-    assert_eq!(r.members_via(pid, KEY_B).unwrap().len(), 1);
+    assert_eq!(r.members_via(pid, &KEY_B).unwrap().len(), 1);
 }
 
 #[test]
@@ -240,7 +253,7 @@ fn removals_are_recorded_once_and_dismissing_hides_but_keeps_them() {
     let pid = r.create_project("album").unwrap();
     let rec = |r: &mut Repo| {
         r.record_removal(
-            KEY_A,
+            &KEY_A,
             pid,
             RemovalEvent::LineDeleted {
                 line: "demo",
@@ -252,10 +265,10 @@ fn removals_are_recorded_once_and_dismissing_hides_but_keeps_them() {
     assert!(rec(&mut r));
     assert!(!rec(&mut r), "the same event once");
     assert!(r
-        .record_removal(KEY_A, pid, RemovalEvent::Unshared)
+        .record_removal(&KEY_A, pid, RemovalEvent::Unshared)
         .unwrap());
     assert!(!r
-        .record_removal(KEY_A, pid, RemovalEvent::Unshared)
+        .record_removal(&KEY_A, pid, RemovalEvent::Unshared)
         .unwrap());
     let all = r.removals(pid).unwrap();
     assert_eq!(all.len(), 2);

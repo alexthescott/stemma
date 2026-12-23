@@ -3,6 +3,7 @@
 
 use super::{ProjectId, Repo, RepoError};
 use crate::db::{from_sql_int, to_sql_int, QueryAll};
+use crate::identity::PubKey;
 use rusqlite::{params, OptionalExtension};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -74,7 +75,7 @@ impl<'a> RemovalEvent<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Removal {
     pub id: i64,
-    pub peer_key: String,
+    pub peer_key: PubKey,
     pub project_id: ProjectId,
     pub kind: RemovalKind,
     pub line: Option<String>,
@@ -89,7 +90,7 @@ impl Repo {
     /// pulls see it. Returns whether it was new.
     pub fn record_removal(
         &mut self,
-        peer_key: &str,
+        peer_key: &PubKey,
         project: ProjectId,
         event: RemovalEvent,
     ) -> Result<bool> {

@@ -8,8 +8,8 @@ use super::session;
 use super::state::AppState;
 use super::vouch::{web_origin, HTTPS};
 use crate::client::now_secs as now;
-use crate::identity::random_hex;
 use crate::identity::signin::{self, Assertion, SIGNIN_TTL_SECS};
+use crate::identity::{random_hex, PubKey};
 use crate::locks::LockOrRecover;
 use crate::repo::{Peer, Repo, UserId};
 use axum::http::{header, HeaderMap};
@@ -107,7 +107,7 @@ impl Started {
 pub(super) async fn signin_home(
     state: &AppState,
     home: String,
-) -> ApiResult<Option<(Peer, String)>> {
+) -> ApiResult<Option<(Peer, PubKey)>> {
     state
         .with_read(move |r| {
             let Some(p) = r.signin_peer(&home)? else {

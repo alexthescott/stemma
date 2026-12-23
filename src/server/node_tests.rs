@@ -1,5 +1,6 @@
 use super::access_tests::world as access_world;
 use super::tests::*;
+use crate::identity::PubKey;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
@@ -248,8 +249,12 @@ async fn directions_are_set_per_project_and_per_peer() {
     let e = env_with(|r| {
         r.create_project("album").unwrap();
         r.create_project("demo").unwrap();
-        r.add_peer("bob", &"ab".repeat(32), Some("http://100.64.0.2:8080"))
-            .unwrap();
+        r.add_peer(
+            "bob",
+            &PubKey::for_test(&"ab".repeat(32)),
+            Some("http://100.64.0.2:8080"),
+        )
+        .unwrap();
     });
     let (tok, csrf) = e.admin().await;
     let list = || async { get(&e.app, "/api/nodes", &tok).await.json() };
@@ -358,8 +363,12 @@ async fn directions_are_set_per_project_and_per_peer() {
 async fn invites_unpairing_and_job_argument_checks() {
     let e = env_with(|r| {
         r.create_project("album").unwrap();
-        r.add_peer("bob", &"cd".repeat(32), Some("http://100.64.0.2:8080"))
-            .unwrap();
+        r.add_peer(
+            "bob",
+            &PubKey::for_test(&"cd".repeat(32)),
+            Some("http://100.64.0.2:8080"),
+        )
+        .unwrap();
     });
     let (tok, csrf) = e.admin().await;
     let r = post(&e.app, "/api/nodes/invite", &tok, &csrf, json!({})).await;
@@ -398,7 +407,8 @@ async fn invites_unpairing_and_job_argument_checks() {
 #[tokio::test]
 async fn a_node_without_an_address_says_so_instead_of_failing() {
     let e = env_with(|r| {
-        r.add_peer("bob", &"ef".repeat(32), None).unwrap();
+        r.add_peer("bob", &PubKey::for_test(&"ef".repeat(32)), None)
+            .unwrap();
     });
     let (tok, _csrf) = e.admin().await;
     let r = get(&e.app, "/api/nodes/bob/remote", &tok).await;
@@ -413,8 +423,12 @@ async fn a_node_that_never_answers_is_reported_unreachable_within_seconds() {
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = silent.local_addr().unwrap();
     let e = env_with(move |r| {
-        r.add_peer("bob", &"ef".repeat(32), Some(&format!("http://{addr}")))
-            .unwrap();
+        r.add_peer(
+            "bob",
+            &PubKey::for_test(&"ef".repeat(32)),
+            Some(&format!("http://{addr}")),
+        )
+        .unwrap();
     });
     let (tok, _csrf) = e.admin().await;
     let began = std::time::Instant::now();
@@ -430,8 +444,12 @@ async fn a_node_that_never_answers_is_reported_unreachable_within_seconds() {
 #[tokio::test]
 async fn a_nodes_address_can_be_changed_cleared_and_must_be_valid() {
     let e = env_with(|r| {
-        r.add_peer("bob", &"ab".repeat(32), Some("http://100.64.0.2:8080"))
-            .unwrap();
+        r.add_peer(
+            "bob",
+            &PubKey::for_test(&"ab".repeat(32)),
+            Some("http://100.64.0.2:8080"),
+        )
+        .unwrap();
     });
     let (tok, csrf) = e.admin().await;
     let url_of = |j: &serde_json::Value| j["peer"]["url"].clone();
@@ -611,7 +629,7 @@ async fn only_a_project_admin_can_dismiss_a_removal_and_only_for_its_own_project
             .with_repo(|r| {
                 let (s, x) = (r.project_id("shared")?, r.project_id("secret")?);
                 r.record_removal(
-                    "peerkey",
+                    &PubKey::for_test("peerkey"),
                     s,
                     RemovalEvent::LineDeleted {
                         line: "old",
@@ -619,7 +637,7 @@ async fn only_a_project_admin_can_dismiss_a_removal_and_only_for_its_own_project
                     },
                 )?;
                 r.record_removal(
-                    "peerkey",
+                    &PubKey::for_test("peerkey"),
                     x,
                     RemovalEvent::LineDeleted {
                         line: "old",

@@ -2,7 +2,7 @@
 //! Best effort: a node that is off misses it, and its session still ends within a day.
 
 use crate::identity::signin::HomeUser;
-use crate::identity::{NodeKey, SignFor};
+use crate::identity::{NodeKey, PubKey, SignFor};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
 use crate::repo::Peer;
@@ -11,7 +11,7 @@ use serde_json::json;
 pub fn signout(
     key: &NodeKey,
     peer_url: &str,
-    peer_key: &str,
+    peer_key: &PubKey,
     user: HomeUser,
 ) -> Result<(), String> {
     let server = parse_server_url(peer_url).map_err(|e| e.to_string())?;

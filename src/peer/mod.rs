@@ -38,7 +38,7 @@ fn keep_signature(
 #[derive(Clone, Copy, Debug)]
 pub struct PeerRef<'a> {
     pub name: &'a str,
-    pub pubkey: &'a str,
+    pub pubkey: &'a crate::identity::PubKey,
     /// Whether this pairing is the same person's nodes (their access is kept in step).
     pub kind: crate::repo::PeerKind,
 }

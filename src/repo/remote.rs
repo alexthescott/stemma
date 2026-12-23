@@ -3,6 +3,7 @@
 
 use super::{hash_col, Repo, RepoError, Result};
 use crate::db::{to_sql_int, QueryAll};
+use crate::identity::PubKey;
 use crate::model::{Hash, Snapshot};
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashSet;
@@ -38,7 +39,7 @@ pub struct MirrorStatus {
     pub mirror: String,
     /// The line's name on the peer, e.g. `main`.
     pub remote_line: String,
-    pub peer_pubkey: String,
+    pub peer_pubkey: PubKey,
     /// `None` once unpaired.
     pub peer_name: Option<String>,
     pub local: Option<String>,
@@ -192,12 +193,12 @@ impl Repo {
         project: super::ProjectId,
         name: &str,
         remote_line: &str,
-        peer_pubkey: &str,
+        peer_pubkey: &PubKey,
         head: &Hash,
     ) -> Result<()> {
         let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
-        let existing: Option<Option<String>> = tx
+        let existing: Option<Option<PubKey>> = tx
             .query_row(
                 "SELECT remote_peer FROM lines WHERE project_id = ?1 AND name = ?2",
                 params![project, name],
@@ -212,7 +213,7 @@ impl Repo {
                     params![project, name, head.to_hex(), now, peer_pubkey, remote_line],
                 )?;
             }
-            Some(Some(p)) if p == peer_pubkey => {
+            Some(Some(p)) if p == *peer_pubkey => {
                 tx.execute(
                     "UPDATE lines SET head_snapshot_id = ?1, remote_name = ?4
                      WHERE project_id = ?2 AND name = ?3",
@@ -242,7 +243,7 @@ impl Repo {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, Option<String>>(1)?,
-                    r.get::<_, String>(2)?,
+                    r.get::<_, PubKey>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, Option<String>>(4)?,
                 ))
@@ -289,7 +290,7 @@ impl Repo {
     pub fn mirror_line_heads(
         &self,
         project: super::ProjectId,
-        peer_pubkey: &str,
+        peer_pubkey: &PubKey,
     ) -> Result<Vec<(String, Hash)>> {
         Ok(self.conn.query_all(
             "SELECT remote_name, head_snapshot_id FROM lines
@@ -303,7 +304,7 @@ impl Repo {
     /// The projects here with a mirror line made from this peer: `(id, name, uid)`.
     pub fn projects_mirrored_from(
         &self,
-        peer_pubkey: &str,
+        peer_pubkey: &PubKey,
     ) -> Result<Vec<(super::ProjectId, String, String)>> {
         Ok(self.conn.query_all(
             "SELECT DISTINCT p.id, p.name, p.uid FROM projects p JOIN lines l ON l.project_id = p.id
@@ -313,7 +314,11 @@ impl Repo {
         )?)
     }
 
-    pub fn mirror_heads(&self, project: super::ProjectId, peer_pubkey: &str) -> Result<Vec<Hash>> {
+    pub fn mirror_heads(
+        &self,
+        project: super::ProjectId,
+        peer_pubkey: &PubKey,
+    ) -> Result<Vec<Hash>> {
         Ok(self.conn.query_all(
             "SELECT head_snapshot_id FROM lines
              WHERE project_id = ?1 AND remote_peer = ?2 AND head_snapshot_id IS NOT NULL",

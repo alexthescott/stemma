@@ -1,6 +1,6 @@
 //! The joining side of pairing, shared by `stemma peer add` and the web UI's "Join a node".
 
-use crate::identity::{NodeKey, SignFor, PAIRING_AUDIENCE};
+use crate::identity::{NodeKey, PubKey, SignFor, PAIRING_AUDIENCE};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
 use crate::repo::{pairing_proof, pairing_secret};
@@ -8,7 +8,7 @@ use serde_json::json;
 
 /// The proof, made from the pairing secret, that the answering node really holds the code.
 /// A node in the middle of the exchange doesn't, so it can't swap in its own key.
-pub fn pairing_mac(secret: &str, answerer_pubkey: &str, joiner_pubkey: &str) -> String {
+pub fn pairing_mac(secret: &str, answerer_pubkey: &PubKey, joiner_pubkey: &PubKey) -> String {
     let key = blake3::derive_key("stemma pairing v2", secret.as_bytes());
     blake3::keyed_hash(
         &key,
@@ -21,7 +21,7 @@ pub fn pairing_mac(secret: &str, answerer_pubkey: &str, joiner_pubkey: &str) -> 
 /// The node that answered a pairing request, once it has proved it holds the code.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Joined {
-    pub pubkey: String,
+    pub pubkey: PubKey,
     pub name: String,
     /// Normalized.
     pub url: String,
@@ -55,7 +55,7 @@ pub fn key_changed(name: &str, url: &str, pinned: &str, announced: &str) -> Stri
 
 /// Before a code is spent: refuses when a node already paired at `url` now announces another
 /// key, so the person learns why instead of ending with a pairing on one side only.
-pub fn check_not_replaced(peers: &[(crate::repo::Peer, String)], url: &str) -> Result<(), String> {
+pub fn check_not_replaced(peers: &[(crate::repo::Peer, PubKey)], url: &str) -> Result<(), String> {
     let Ok(server) = parse_server_url(url) else {
         return Ok(());
     };
@@ -63,8 +63,8 @@ pub fn check_not_replaced(peers: &[(crate::repo::Peer, String)], url: &str) -> R
         return Ok(());
     };
     for (p, pinned) in peers {
-        if p.url.as_deref() == Some(server.base.as_str()) && *pinned != announced {
-            if peers.iter().any(|(_, k)| *k == announced) {
+        if p.url.as_deref() == Some(server.base.as_str()) && **pinned != *announced {
+            if peers.iter().any(|(_, k)| **k == *announced) {
                 return Ok(());
             }
             return Err(key_changed(&p.name, &server.base, pinned, &announced));
@@ -90,7 +90,7 @@ pub fn join(
             "POST",
             "/api/peer/pair",
             Some(&json!({
-                "proof": pairing_proof(&secret, &key.public_hex()),
+                "proof": pairing_proof(&secret, &key.public_key()),
                 "name": me,
                 // Without it only this side can start a transfer.
                 "url": my_url,
@@ -103,19 +103,20 @@ pub fn join(
         )
         .map_err(|e| e.to_string())?;
     reply.expect_ok()?;
-    let pubkey = reply.body["pubkey"].as_str().unwrap_or("");
+    let pubkey = PubKey::parse(reply.body["pubkey"].as_str().unwrap_or("")).ok();
     let name = reply.body["name"].as_str().unwrap_or("");
     let mac = reply.body["mac"].as_str().unwrap_or("");
     // Only a node that knew the code can make this; on a mismatch nothing is stored.
-    if mac != pairing_mac(&secret, pubkey, &key.public_hex()) {
+    let proven = pubkey.filter(|k| mac == pairing_mac(&secret, k, &key.public_key()));
+    let Some(pubkey) = proven else {
         return Err(
             "the other node could not prove it holds the pairing code; not paired \
              (is something in the way of this connection?)"
                 .into(),
         );
-    }
+    };
     Ok(Joined {
-        pubkey: pubkey.to_owned(),
+        pubkey,
         name: name.to_owned(),
         url: server.base,
     })

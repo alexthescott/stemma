@@ -82,6 +82,45 @@ fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
     unhex_vec(s)?.try_into().ok()
 }
 
+/// The 64 hex digits a node is known by here: its Ed25519 public key or, once it has bound one, its
+/// id (docs/crypto.md, "Node identity and binding"). Reads as `&str`, but a `&str` is never one:
+/// text from outside goes through [`PubKey::parse`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+pub struct PubKey(String);
+
+impl PubKey {
+    /// Keeps the text as it came: a key is compared and signed as written.
+    pub fn parse(text: &str) -> Result<Self, IdentityError> {
+        match unhex::<32>(text) {
+            Some(_) => Ok(Self(text.to_owned())),
+            None => Err(IdentityError::BadKey("public key".into())),
+        }
+    }
+
+    /// One read back from the database, which takes only what was checked on its way in.
+    pub(crate) fn stored(text: String) -> Self {
+        Self(text)
+    }
+
+    #[cfg(test)]
+    pub fn for_test(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+}
+
+impl std::ops::Deref for PubKey {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for PubKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Both of a node's keys: Ed25519, and ML-DSA-87 beside it (`docs/crypto.md`, "Signatures").
 pub struct NodeKey {
     key: SigningKey,
@@ -202,6 +241,10 @@ impl NodeKey {
 
     pub fn public_hex(&self) -> String {
         hex(self.key.verifying_key().as_bytes())
+    }
+
+    pub fn public_key(&self) -> PubKey {
+        PubKey(self.public_hex())
     }
 
     /// Returns hex.
@@ -535,6 +578,24 @@ mod tests {
     use super::*;
 
     const ME: &str = "receiver-key";
+
+    #[test]
+    fn a_public_key_is_64_hex_digits_kept_as_written() {
+        let own = NodeKey::generate().public_key();
+        assert_eq!(PubKey::parse(&own).unwrap(), own);
+        let upper = "AB".repeat(32);
+        assert_eq!(&*PubKey::parse(&upper).unwrap(), upper);
+        assert_eq!(serde_json::to_value(&own).unwrap(), own.to_string());
+        for bad in [
+            "",
+            "alice",
+            &"a".repeat(63),
+            &"a".repeat(66),
+            &"g".repeat(64),
+        ] {
+            assert!(PubKey::parse(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn the_signed_request_message_is_byte_for_byte_the_wire_format() {

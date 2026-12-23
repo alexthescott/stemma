@@ -1,12 +1,12 @@
 //! Telling a paired node the two are one person's, or no longer are (docs/sync-model.md). The
 //! proof is the home node's own signed assertion, which it checks before believing.
 
-use crate::identity::{NodeKey, SignFor};
+use crate::identity::{NodeKey, PubKey, SignFor};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
 use serde_json::{json, Value};
 
-fn send(key: &NodeKey, peer_url: &str, peer_key: &str, body: &Value) -> Result<(), String> {
+fn send(key: &NodeKey, peer_url: &str, peer_key: &PubKey, body: &Value) -> Result<(), String> {
     let server = parse_server_url(peer_url).map_err(|e| e.to_string())?;
     check_transport(&server).map_err(|e| e.to_string())?;
     let reply = Http::new(&server, None)
@@ -26,12 +26,12 @@ fn send(key: &NodeKey, peer_url: &str, peer_key: &str, body: &Value) -> Result<(
 pub fn confirm(
     key: &NodeKey,
     peer_url: &str,
-    peer_key: &str,
+    peer_key: &PubKey,
     assertion: &str,
 ) -> Result<(), String> {
     send(key, peer_url, peer_key, &json!({ "assertion": assertion }))
 }
 
-pub fn set_other(key: &NodeKey, peer_url: &str, peer_key: &str) -> Result<(), String> {
+pub fn set_other(key: &NodeKey, peer_url: &str, peer_key: &PubKey) -> Result<(), String> {
     send(key, peer_url, peer_key, &json!({ "kind": "other" }))
 }

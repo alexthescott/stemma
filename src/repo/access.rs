@@ -4,6 +4,7 @@
 use super::{ProjectId, ProjectInfo, Repo, RepoError, Role, UserId};
 use crate::db::QueryAll;
 use crate::identity::signin::HomeUser;
+use crate::identity::PubKey;
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
 
@@ -377,7 +378,7 @@ impl Repo {
         project: ProjectId,
         user_id: UserId,
         access: Access,
-        via_peer: &str,
+        via_peer: &PubKey,
     ) -> Result<bool> {
         if access == Access::None {
             return Err(RepoError::Invalid(
@@ -409,7 +410,11 @@ impl Repo {
         Ok(true)
     }
 
-    pub fn members_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(UserId, Access)>> {
+    pub fn members_via(
+        &self,
+        project: ProjectId,
+        via_peer: &PubKey,
+    ) -> Result<Vec<(UserId, Access)>> {
         Ok(self.conn.query_all(
             "SELECT user_id, role FROM project_members WHERE project_id = ?1 AND via_peer = ?2
              ORDER BY user_id",
@@ -424,7 +429,7 @@ impl Repo {
         &mut self,
         project: ProjectId,
         user_id: UserId,
-        via_peer: &str,
+        via_peer: &PubKey,
     ) -> Result<bool> {
         let carried: bool = self
             .conn
@@ -460,7 +465,7 @@ impl Repo {
         &mut self,
         project: ProjectId,
         claim: &Claim<'_>,
-        via_peer: &str,
+        via_peer: &PubKey,
     ) -> Result<()> {
         let Claim {
             home_node,
@@ -486,7 +491,7 @@ impl Repo {
     pub fn claims_via(
         &self,
         project: ProjectId,
-        via_peer: &str,
+        via_peer: &PubKey,
     ) -> Result<Vec<(String, HomeUser)>> {
         Ok(self.conn.query_all(
             "SELECT home_node, home_user FROM project_member_claims
@@ -513,7 +518,7 @@ impl Repo {
     /// Turns this person's waiting claims into memberships and forgets them.
     pub fn apply_claims_for(&mut self, user_id: UserId) -> Result<usize> {
         let (node, user) = self.identity_of(user_id)?;
-        let claims: Vec<(ProjectId, String, String)> = self.conn.query_all(
+        let claims: Vec<(ProjectId, String, PubKey)> = self.conn.query_all(
             "SELECT project_id, access, via_peer FROM project_member_claims
              WHERE home_node = ?1 AND home_user = ?2",
             params![node, user],
