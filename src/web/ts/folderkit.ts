@@ -41,10 +41,6 @@ export function sameDir(a: string, b: string) {
   return norm(a) === norm(b);
 }
 
-export const AUDIO = /\.(wav|mp3|flac|m4a|aac|ogg|opus|aif|aiff)$/i;
-
-export const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
-
 export const stateLabel = (state: string) => STATE[state] || state;
 
 export const tag = (state: string) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);

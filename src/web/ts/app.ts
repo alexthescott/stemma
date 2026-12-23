@@ -1,4 +1,4 @@
-import { h, logoMark } from './dom.js';
+import { h, logoMark, keepFocus } from './dom.js';
 import { get, post, restoreSession, setUnauthorizedHandler, setPasskeyConfirmer, ApiError } from './api.js';
 import { confirmWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { loginView, projectsView } from './views.js';
@@ -116,6 +116,9 @@ async function banner() {
 // no blank moment, and the audio element (player.ts) is never touched.
 let frame: { page: HTMLDivElement; topbar: Topbar; note: HTMLDivElement | null } | null = null;
 let renderSeq = 0;
+let drawn = ''; // the address of the page on screen
+let lastFocused: Element | null = null;
+document.addEventListener('focusin', (e) => { lastFocused = e.target as Element; });
 
 const KEPT_FOR = 'stemma:kept-for';
 const AUDIO = 'stemma-audio-v1';
@@ -363,10 +366,17 @@ async function renderPage() {
   }
   frame.topbar.setCurrent(route.view, route);
   const hadPage = frame.page.childElementCount > 0;
+  // The sync page draws itself again when something changes. A button held while it works has
+  // already lost focus by then, so the last one focused counts.
+  const redraw = route.view === 'sync' && drawn === location.hash;
+  drawn = location.hash;
+  const at = document.activeElement === document.body && (lastFocused as HTMLButtonElement | null)?.disabled ? lastFocused : document.activeElement;
+  const refocus = redraw ? keepFocus(frame.page, at) : null;
   frame.page.replaceChildren(...[frame.note, nodeBanner, main].filter(Boolean) as Node[]);
   const what = route.view === 'project' ? route.name : main.querySelector('h1')?.textContent;
   document.title = what ? `${what} \u00b7 stemma` : 'stemma';
   // What was pressed went with the old page: start the keyboard and a screen reader at the new one.
+  if (refocus?.(frame.page)) return;
   if (hadPage && (!document.activeElement || document.activeElement === document.body)) main.focus({ preventScroll: true });
   refreshDock();
 }

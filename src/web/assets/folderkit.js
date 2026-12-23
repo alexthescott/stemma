@@ -19,8 +19,6 @@ export function sameDir(a, b) {
     };
     return norm(a) === norm(b);
 }
-export const AUDIO = /\.(wav|mp3|flac|m4a|aac|ogg|opus|aif|aiff)$/i;
-export const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 export const stateLabel = (state) => STATE[state] || state;
 export const tag = (state) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);
 export const wasCutOff = (dir) => get(`/api/local/folder?dir=${enc(dir)}`).then((f) => !!f.interrupted, () => false);

@@ -1,3 +1,4 @@
+import { COVER_EXTS } from './filekinds.js';
 import { miniPlayer } from './miniplayer.js';
 import { h, clear, fmtBytes, windowBox } from './dom.js';
 import { get, urls, ApiError } from './api.js';
@@ -17,7 +18,6 @@ import { header } from './projecthead.js';
 import { historyColumn, historyScope } from './projecthistory.js';
 import { hashFor } from './projecttypes.js';
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
-const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 function findFolderCover(tr, f) {
     const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : '';
     for (const g of tr.files.values()) {

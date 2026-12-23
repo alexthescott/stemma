@@ -1,3 +1,4 @@
+import { AUDIO_EXTS, IMAGE_EXTS, extOf } from './filekinds.js';
 import { h, clear, windowBox, fmtDate, basename, plural, act } from './dom.js';
 import { miniPlayer } from './miniplayer.js';
 import { get, post } from './api.js';
@@ -5,7 +6,7 @@ import { enc, errorText } from './util.js';
 import type { Kid } from './dom.js';
 import type { FolderDetail, LocalActivity } from './model.js';
 import { ago } from './ago.js';
-import { AUDIO, IMAGE, confirmButton, pickFolder, pushDir, sameDir, tag, wasCutOff } from './folderkit.js';
+import { confirmButton, pickFolder, pushDir, sameDir, tag, wasCutOff } from './folderkit.js';
 import type { FileRow, FinishedMarker, Redraw, Side } from './folderkit.js';
 import { markLiveRows } from './folderoverview.js';
 import { changedHere } from './localfolders.js';
@@ -34,8 +35,8 @@ function existsOn(row: FileRow) {
 
 function media(dir: string, path: string, side: Side) {
   const src = `/api/local/file?dir=${enc(dir)}&path=${enc(path)}&side=${side}`;
-  if (AUDIO.test(path)) return miniPlayer(src, `${side === 'mine' ? 'this folder' : 'the node'}: ${path}`);
-  if (IMAGE.test(path)) return h('img', { class: 'ls-img', src, alt: `${side === 'mine' ? 'this folder' : 'the node'}: ${path}`, loading: 'lazy' });
+  if (AUDIO_EXTS.has(extOf(path))) return miniPlayer(src, `${side === 'mine' ? 'this folder' : 'the node'}: ${path}`);
+  if (IMAGE_EXTS.has(extOf(path))) return h('img', { class: 'ls-img', src, alt: `${side === 'mine' ? 'this folder' : 'the node'}: ${path}`, loading: 'lazy' });
   return h('a', { class: 'button small', href: src, download: basename(path) }, 'download');
 }
 

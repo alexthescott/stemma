@@ -170,3 +170,19 @@ export async function act(btn: HTMLButtonElement, errBox: HTMLElement, work: () 
   // Disabling a focused button drops focus to the page; give it back unless the person has moved on.
   if (failed && held && document.activeElement === document.body) btn.focus();
 }
+
+/** For a page that redraws itself: notes which control in `old` has the keyboard, and returns a
+ *  function that gives it to the same control in the new page. False when there is no such control. */
+export function keepFocus(old: HTMLElement, el: Element | null) {
+  if (!el || !old.contains(el)) return () => false;
+  const name = (e: Element) => e.getAttribute('aria-label') || e.textContent?.trim() || '';
+  const project = (e: Element) => e.closest<HTMLElement>('[data-project]')?.dataset.project;
+  const same = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(el.tagName)]
+    .filter((e) => name(e) === name(el) && project(e) === project(el));
+  const nth = same(old).indexOf(el as HTMLElement);
+  return (next: HTMLElement) => {
+    const to = same(next)[nth];
+    to?.focus({ preventScroll: true });
+    return !!to && document.activeElement === to;
+  };
+}

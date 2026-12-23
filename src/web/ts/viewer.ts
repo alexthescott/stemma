@@ -1,3 +1,4 @@
+import { BROWSER_AUDIO, BROWSER_IMAGES } from './filekinds.js';
 import { h, clear, fmtBytes, shortId } from './dom.js';
 import { answers, getTextUpTo, urls } from './api.js';
 import { fetchPreview } from './previews.js';
@@ -21,7 +22,6 @@ export interface ViewerOptions { project: string; ref: string; entry: ViewedEntr
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
-const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
 const ext = (path: string) => (path.includes('.') ? path.split('.').pop()!.toLowerCase() : '');
 
 export function renderViewer(container: HTMLElement, { project, ref, entry, folderCover, siblings, pinned = false, canShare = false }: ViewerOptions) {
@@ -87,7 +87,6 @@ async function showImage(body: HTMLElement, project: string, ref: string, entry:
 
 // Formats browsers play as they are: the server never builds a playback copy for these, so there
 // is nothing to ask for (mirrors `browser_friendly` in src/preview/audio.rs).
-const BROWSER_AUDIO = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus']);
 
 // Everything goes in via textContent.
 function audioDetails(m: AudioProbe) {

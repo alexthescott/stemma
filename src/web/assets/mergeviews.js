@@ -1,12 +1,10 @@
+import { AUDIO_EXTS, IMAGE_EXTS, TEXT_EXTS } from './filekinds.js';
 import { h, fmtBytes, shortId, plural } from './dom.js';
 import { miniPlayer } from './miniplayer.js';
 import { getText, post, lineUrls, urls } from './api.js';
 import { errorText } from './util.js';
 const KIND = { added: 'new', modified: 'changed', deleted: 'deleted' };
 const ext = (p) => (p.split('.').pop() || '').toLowerCase();
-const IMAGE = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
-const AUDIO = new Set(['wav', 'mp3', 'flac', 'aif', 'aiff', 'ogg', 'm4a', 'aac', 'opus']);
-const TEXT = new Set(['txt', 'md', 'markdown', 'json', 'csv', 'xml', 'yml', 'yaml', 'toml', 'log', 'cfg', 'ini']);
 const TEXT_LIMIT = 64 * 1024;
 export const btn = (label, onclick, cls = 'button', disabled = false) => h('button', { type: 'button', class: cls, disabled, onclick }, label);
 export function previewView({ pv, src, into, from, note, onClose, onMerge, onReview }) {
@@ -45,11 +43,11 @@ function sidePreview(project, ref, path, s) {
     const url = urls.file(project, ref, path);
     const meta = h('p', { class: 'muted' }, `${fmtBytes(s.size)}`);
     const e = ext(path);
-    if (IMAGE.has(e))
+    if (IMAGE_EXTS.has(e))
         return h('div', null, h('img', { class: 'merge-img', src: url, alt: `${path} on ${ref}` }), meta);
-    if (AUDIO.has(e))
+    if (AUDIO_EXTS.has(e))
         return h('div', null, miniPlayer(url, `${path} on ${ref}`), meta);
-    if (TEXT.has(e) && s.size <= TEXT_LIMIT) {
+    if (TEXT_EXTS.has(e) && s.size <= TEXT_LIMIT) {
         const pre = h('pre', { class: 'merge-text' }, 'loading…');
         getText(url).then((t) => { pre.textContent = t; }).catch(() => { pre.textContent = '(cannot show this file)'; });
         return h('div', null, pre, meta);

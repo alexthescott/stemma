@@ -145,3 +145,17 @@ export async function act(btn, errBox, work) {
     if (failed && held && document.activeElement === document.body)
         btn.focus();
 }
+export function keepFocus(old, el) {
+    if (!el || !old.contains(el))
+        return () => false;
+    const name = (e) => e.getAttribute('aria-label') || e.textContent?.trim() || '';
+    const project = (e) => e.closest('[data-project]')?.dataset.project;
+    const same = (root) => [...root.querySelectorAll(el.tagName)]
+        .filter((e) => name(e) === name(el) && project(e) === project(el));
+    const nth = same(old).indexOf(el);
+    return (next) => {
+        const to = same(next)[nth];
+        to?.focus({ preventScroll: true });
+        return !!to && document.activeElement === to;
+    };
+}

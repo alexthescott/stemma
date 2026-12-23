@@ -1,14 +1,15 @@
 // Tracks kept offline on a device that opens a node from elsewhere (docs/architecture.md, "Offline
 // listening"). The page writes the cache itself: the service worker never answers files.
+import { BROWSER_AUDIO } from './filekinds.js';
 import { h, fmtBytes, act } from './dom.js';
 import { raw, urls } from './api.js';
 import { instance } from './instance.js';
+import { audio } from './player.js';
 import { fetchPreview } from './previews.js';
 import { FormError, errorText } from './util.js';
 import type { VersionTree } from './model.js';
 
 export const AUDIO_CACHE = 'stemma-audio-v1';
-const BROWSER_AUDIO = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus']);
 const PROBE_MS = 4000;
 const ext = (path: string) => (path.includes('.') ? path.split('.').pop()!.toLowerCase() : '');
 
@@ -47,7 +48,9 @@ export async function removeKept(project: string, hash?: string) {
   if (typeof caches === 'undefined' || !(await caches.has(AUDIO_CACHE))) return;
   const cache = await caches.open(AUDIO_CACHE);
   for (const t of await keptTracks(project)) {
-    if (hash === undefined || t.hash === hash) await cache.delete(keyUrl(t.project, t.hash));
+    if (hash !== undefined && t.hash !== hash) continue;
+    await cache.delete(keyUrl(t.project, t.hash));
+    release(`${t.project}\u0000${t.hash}`);
   }
   changed();
 }
@@ -101,6 +104,14 @@ export async function keepTrack(
 }
 
 const blobUrls = new Map<string, string>();
+
+// The address the player is on stays: revoking it would stop the track, or its next seek.
+function release(key: string) {
+  const url = blobUrls.get(key);
+  if (!url || audio.src === url) return;
+  URL.revokeObjectURL(url);
+  blobUrls.delete(key);
+}
 
 /** A blob address for the kept copy when the node can't be reached; null to stream from the node.
  *  Asking the node first also drops a copy it no longer gives to this person. */

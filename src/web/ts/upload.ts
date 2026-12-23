@@ -157,7 +157,8 @@ function dialogParts() {
     note: h('p', { class: 'muted' }),
     progress: h('progress', { max: 1, value: 0, hidden: true, 'aria-label': 'Upload progress' }),
     progressText: h('p', { class: 'muted', hidden: true }),
-    summary: h('div', { class: 'upload-summary', 'aria-live': 'polite' }),
+    summary: h('div', { class: 'upload-summary' }),
+    said: h('p', { class: 'sr-only', role: 'status' }),
     failBox: h('div', { class: 'upload-failed', 'aria-live': 'polite', hidden: true }),
     error: h('p', { class: 'error', role: 'alert' }),
     message: h('textarea', { rows: 2, placeholder: 'what changed? (optional)', 'aria-label': 'Version message' }),
@@ -194,7 +195,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   const totalBytes = () => state.queue.reduce((n, q) => n + q.file.size, 0);
   const state: UploadState = { queue: [], rootNote: null, done: 0, doneBytes: 0, failures: [], lost: false };
 
-  const { note, progress, progressText, summary, failBox, error, message, modeBox, zipBox, namesBox } = dialogParts();
+  const { note, progress, progressText, summary, said, failBox, error, message, modeBox, zipBox, namesBox } = dialogParts();
   // 'upload': waiting for the go-ahead (a lone .zip, a new project's name, or names to settle).
   let phase: 'upload' | 'save' = 'save';
   const saveBtn = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => (phase === 'upload' ? startUpload() : save()) }, 'save version');
@@ -229,7 +230,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     h('div', { class: 'stack' },
       h('h2', null, creating ? 'start a new project' : 'upload a new version'),
       h('p', { class: 'muted' }, dialogIntro({ creating, project, line, createFrom })),
-      zone, nameBox, note, namesBox, progress, progressText, zipBox, modeBox, failBox, summary, message, error,
+      zone, nameBox, note, namesBox, progress, progressText, zipBox, modeBox, failBox, summary, said, message, error,
       h('div', { class: 'row end' }, cancelBtn, saveBtn)));
 
   openDialog(dialog, async () => {
@@ -399,6 +400,9 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   function renderSummary(s: UploadSummary) {
     clear(summary);
     summary.append(...summaryView(s));
+    const line = summary.querySelector('.summary-line')?.textContent || '';
+    const next = s.problems.length ? `${line}. this can\u2019t be saved yet` : line;
+    if (said.textContent !== next) said.textContent = next;
     saveBtn.disabled = !(s.can_commit && !state.failures.length);
   }
 

@@ -104,7 +104,9 @@ export function folderProgress(dir) {
     return { box, stop: () => { stopped = true; } };
 }
 export function activityBand(onActivity = () => { }, onProgress = () => { }) {
-    const box = h('div', { class: 'ls-activity', role: 'status' });
+    const said = h('p', { class: 'sr-only', role: 'status' });
+    const meterList = h('div');
+    const box = h('div', { class: 'ls-activity' }, said, meterList);
     const meters = new Map();
     const draw = (a) => {
         const rows = [];
@@ -129,7 +131,11 @@ export function activityBand(onActivity = () => { }, onProgress = () => { }) {
                 onProgress(b.project, { ...t, bytes_resumed: 0, finished: [] });
             rows.push(h('div', { class: 'ls-activity-row' }, h('strong', null, b.project), h('span', { class: 'muted ls-path' }, b.folder), h('span', { class: 'muted' }, elsewhereText(b)), t ? transferView({ ...t, bytes_resumed: 0, finished: [] }, t.speed_bps) : null));
         }
-        box.replaceChildren(...(rows.length ? [windowBox('syncing now', rows)] : []));
+        meterList.replaceChildren(...(rows.length ? [windowBox('syncing now', rows)] : []));
+        const moving = [...new Set([...a.jobs, ...a.busy].map((j) => j.project))];
+        const next = moving.length ? `syncing now: ${moving.join(', ')}` : said.textContent ? 'syncing finished' : '';
+        if (said.textContent !== next)
+            said.textContent = next;
         onActivity(a);
         return rows.length;
     };

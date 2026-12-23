@@ -1,3 +1,4 @@
+import { BROWSER_AUDIO, BROWSER_IMAGES } from './filekinds.js';
 import { h, clear, fmtBytes, shortId } from './dom.js';
 import { answers, getTextUpTo, urls } from './api.js';
 import { fetchPreview } from './previews.js';
@@ -13,7 +14,6 @@ import { openPublicLinks } from './sharelinks.js';
 import { fileIcon } from './fileicons.js';
 let viewSeq = 0;
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
-const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
 const ext = (path) => (path.includes('.') ? path.split('.').pop().toLowerCase() : '');
 export function renderViewer(container, { project, ref, entry, folderCover, siblings, pinned = false, canShare = false }) {
     const seq = ++viewSeq;
@@ -66,7 +66,6 @@ async function showImage(body, project, ref, entry, fileUrl, e) {
         note.textContent = state === 'failed' ? 'preview failed. you can still download the file.' : 'no preview available.';
     }
 }
-const BROWSER_AUDIO = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus']);
 function audioDetails(m) {
     const bits = [];
     if (m.codec)

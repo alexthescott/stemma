@@ -1,10 +1,11 @@
+import { BROWSER_AUDIO } from './filekinds.js';
 import { h, fmtBytes, act } from './dom.js';
 import { raw, urls } from './api.js';
 import { instance } from './instance.js';
+import { audio } from './player.js';
 import { fetchPreview } from './previews.js';
 import { FormError, errorText } from './util.js';
 export const AUDIO_CACHE = 'stemma-audio-v1';
-const BROWSER_AUDIO = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus']);
 const PROBE_MS = 4000;
 const ext = (path) => (path.includes('.') ? path.split('.').pop().toLowerCase() : '');
 export const canKeepOffline = () => instance().kind === 'remote' && typeof caches !== 'undefined';
@@ -38,8 +39,10 @@ export async function removeKept(project, hash) {
         return;
     const cache = await caches.open(AUDIO_CACHE);
     for (const t of await keptTracks(project)) {
-        if (hash === undefined || t.hash === hash)
-            await cache.delete(keyUrl(t.project, t.hash));
+        if (hash !== undefined && t.hash !== hash)
+            continue;
+        await cache.delete(keyUrl(t.project, t.hash));
+        release(`${t.project}\u0000${t.hash}`);
     }
     changed();
 }
@@ -89,6 +92,13 @@ export async function keepTrack(project, ref, path, hash, size, progress) {
     changed();
 }
 const blobUrls = new Map();
+function release(key) {
+    const url = blobUrls.get(key);
+    if (!url || audio.src === url)
+        return;
+    URL.revokeObjectURL(url);
+    blobUrls.delete(key);
+}
 export async function keptSource(project, ref, path, hash) {
     if (!canKeepOffline())
         return null;

@@ -38,4 +38,13 @@ export async function a11y({ page, aUrl }) {
   await page.waitFor("document.querySelector('#a11y-err').textContent", 'the failure is shown');
   check(await page.eval("document.activeElement?.id === 'a11y-btn'"), 'focus stays on a button that failed');
   await page.eval("document.querySelector('#a11y-btn').remove(), document.querySelector('#a11y-err').remove()");
+
+  // The sync page redraws itself; the keyboard stays where it was.
+  await page.send('Page.navigate', { url: `${aUrl}/#/sync` });
+  await page.waitFor("[...document.querySelectorAll('.sync-head button')].some((b) => b.textContent === 'look now')", 'the sync page');
+  // Held the way a button is while it works, then told that something changed, which draws the page again.
+  await page.eval("(() => { const b = [...document.querySelectorAll('.sync-head button')].find((e) => e.textContent === 'look now'); window.__was = b; b.focus(); b.disabled = true; window.dispatchEvent(new Event('stemma:changed')); })()");
+  await page.waitFor("!window.__was.isConnected", 'the page drawn again');
+  await page.waitFor("document.activeElement?.textContent === 'look now'", 'focus is given back');
+  check(true, 'a redraw of the sync page keeps the focused button');
 }
