@@ -1,4 +1,4 @@
-import { h, clear, windowBox } from './dom.js';
+import { h, clear, windowBox, hold } from './dom.js';
 import { get, post, setCsrf } from './api.js';
 import { FormError, errorText } from './util.js';
 const AFTER_KEY = 'stemma:after-signin';
@@ -26,14 +26,14 @@ export function homeButtons(error) {
         row.append(h('span', { class: 'or-line', 'aria-hidden': 'true' }, 'or'), ...homes.map((home) => {
             const b = h('button', { type: 'button', class: 'button', onclick: async () => {
                     error.textContent = '';
-                    b.disabled = true;
+                    const release = hold(b);
                     try {
                         const r = await post('/api/signin/elsewhere', { home: home.node });
                         location.assign(r.go);
                     }
                     catch (err) {
                         error.textContent = errorText(err);
-                        b.disabled = false;
+                        release();
                     }
                 } }, `sign in with ${home.name}`);
             return b;
@@ -80,7 +80,7 @@ export async function vouchView(root, request, user) {
     }
     const ask = (ASKS[asking.purpose || ''] || ASKS[''])(asking, user);
     const go = h('button', { type: 'button', class: 'button primary', onclick: async () => {
-            go.disabled = true;
+            const release = hold(go);
             error.textContent = '';
             try {
                 const r = await post('/api/signin/vouch', { request });
@@ -88,7 +88,7 @@ export async function vouchView(root, request, user) {
             }
             catch (err) {
                 error.textContent = errorText(err);
-                go.disabled = false;
+                release();
             }
         } }, ask.yes);
     clear(root);

@@ -1,6 +1,6 @@
 // Nothing here changes a line without a click.
 import { afterPull, peerSyncStatus, pullFinished, pullProject } from './jobs.js';
-import { h } from './dom.js';
+import { h, hold } from './dom.js';
 import { post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
 import type { LineCopy, Project } from './model.js';
@@ -65,11 +65,11 @@ export async function syncNowButton(project: string, detail: Project, onDone: ()
   const note = h('span', { class: 'muted', role: 'status' });
   const btn = h('button', { class: 'button', onclick: () => { void follow(pullProject(project)); } }, 'sync now');
   async function follow(pull: Promise<string | null>) {
-    btn.disabled = true;
+    const release = hold(btn);
     note.textContent = 'syncing\u2026';
     try {
       afterPull(await pull, note, onDone);
-    } catch (err) { note.textContent = `sync failed: ${errorText(err)}`; btn.disabled = false; }
+    } catch (err) { note.textContent = `sync failed: ${errorText(err)}`; release(); }
   }
   if (status.running) void follow(pullFinished(project));
   return h('span', { class: 'row' }, btn, note);

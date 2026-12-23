@@ -1,6 +1,6 @@
 // A deleted line is only hidden for 14 days: no version or file is removed, and a line holding
 // versions nobody else has asks for its name first.
-import { h, clear, fmtDate, openDialog, plural } from './dom.js';
+import { h, clear, fmtDate, openDialog, plural, hold } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import type { DeletedLine, ProjectLine } from './model.js';
 import { errorText } from './util.js';
@@ -57,7 +57,7 @@ export function openTidyDialog({ project, lines, onDone }: TidyOptions) {
     error,
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
   go.addEventListener('click', async () => {
-    go.disabled = true;
+    const release = hold(go);
     const gone: string[] = [];
     try {
       for (const { l, box } of boxes) {
@@ -70,7 +70,7 @@ export function openTidyDialog({ project, lines, onDone }: TidyOptions) {
       onDone(gone);
     } catch (err) {
       error.textContent = errorText(err);
-      go.disabled = false;
+      release();
       if (gone.length) onDone(gone);
     }
   });

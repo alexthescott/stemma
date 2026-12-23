@@ -1,7 +1,7 @@
 // Read-only except the limit (admin), which only decides what new data is accepted; nothing
 // already stored is ever removed from here.
 import { machineAdmin } from './instance.js';
-import { h, clear, windowBox, fmtBytes, plural, act } from './dom.js';
+import { h, clear, windowBox, fmtBytes, plural, act, hold } from './dom.js';
 import { get, post, urls } from './api.js';
 import { deleteDialog } from './projectdialogs.js';
 import { hashFor } from './projecttypes.js';
@@ -112,9 +112,9 @@ async function previewCacheWindow(refresh: Refresh) {
     await act(btn, err, async () => { await post('/api/storage/previews/clear', kind ? { kind } : {}); refresh(); });
   };
   const saving = async (box: HTMLInputElement, body: object) => {
-    box.disabled = true;
+    const release = hold(box);
     err.textContent = '';
-    try { await post('/api/storage/previews/settings', body); refresh(); } catch (e) { box.checked = !box.checked; box.disabled = false; err.textContent = errorText(e); }
+    try { await post('/api/storage/previews/settings', body); refresh(); } catch (e) { box.checked = !box.checked; release(); err.textContent = errorText(e); }
   };
   const master: HTMLInputElement = h('input', { type: 'checkbox', id: 'cache-on', checked: cache.enabled,
     onchange: () => saving(master, { enabled: master.checked }) });
@@ -202,8 +202,8 @@ function actions(p: ProjectStorage, i: Project | undefined, refresh: Refresh) {
   if (i?.access === 'owner') {
     out.push(h('button', { class: 'button small', type: 'button', onclick: async (e) => {
       if (!confirm(`archive “${p.name}”? it disappears from the list; its history and files are kept and it can be restored.`)) return;
-      e.target.disabled = true;
-      try { await post(urls.archive(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(errorText(err)); }
+      const release = hold(e.target as HTMLButtonElement);
+      try { await post(urls.archive(p.name)); refresh(); } catch (err) { release(); alert(errorText(err)); }
     } }, 'archive…'));
     out.push(h('button', { class: 'button small danger', type: 'button', onclick: () => deleteDialog(p.name, refresh) }, 'delete…'));
   }

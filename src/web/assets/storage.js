@@ -1,5 +1,5 @@
 import { machineAdmin } from './instance.js';
-import { h, clear, windowBox, fmtBytes, plural, act } from './dom.js';
+import { h, clear, windowBox, fmtBytes, plural, act, hold } from './dom.js';
 import { get, post, urls } from './api.js';
 import { deleteDialog } from './projectdialogs.js';
 import { hashFor } from './projecttypes.js';
@@ -111,7 +111,7 @@ async function previewCacheWindow(refresh) {
         await act(btn, err, async () => { await post('/api/storage/previews/clear', kind ? { kind } : {}); refresh(); });
     };
     const saving = async (box, body) => {
-        box.disabled = true;
+        const release = hold(box);
         err.textContent = '';
         try {
             await post('/api/storage/previews/settings', body);
@@ -119,7 +119,7 @@ async function previewCacheWindow(refresh) {
         }
         catch (e) {
             box.checked = !box.checked;
-            box.disabled = false;
+            release();
             err.textContent = errorText(e);
         }
     };
@@ -187,13 +187,13 @@ function actions(p, i, refresh) {
         out.push(h('button', { class: 'button small', type: 'button', onclick: async (e) => {
                 if (!confirm(`archive “${p.name}”? it disappears from the list; its history and files are kept and it can be restored.`))
                     return;
-                e.target.disabled = true;
+                const release = hold(e.target);
                 try {
                     await post(urls.archive(p.name));
                     refresh();
                 }
                 catch (err) {
-                    e.target.disabled = false;
+                    release();
                     alert(errorText(err));
                 }
             } }, 'archive…'));

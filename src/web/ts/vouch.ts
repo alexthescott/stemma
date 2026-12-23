@@ -1,6 +1,6 @@
 // The visited node's sign-in page sends the browser to the home node, where the person confirms;
 // it comes back with a signed answer (src/server/vouch.rs).
-import { h, clear, windowBox } from './dom.js';
+import { h, clear, windowBox, hold } from './dom.js';
 import { get, post, setCsrf } from './api.js';
 import type { SignedIn, SigninHome } from './model.js';
 import { FormError, errorText } from './util.js';
@@ -29,11 +29,11 @@ export function homeButtons(error: HTMLElement): HTMLElement {
       ...homes.map((home) => {
         const b: HTMLButtonElement = h('button', { type: 'button', class: 'button', onclick: async () => {
           error.textContent = '';
-          b.disabled = true;
+          const release = hold(b);
           try {
             const r = await post<{ go: string }>('/api/signin/elsewhere', { home: home.node });
             location.assign(r.go);
-          } catch (err) { error.textContent = errorText(err); b.disabled = false; }
+          } catch (err) { error.textContent = errorText(err); release(); }
         } }, `sign in with ${home.name}`);
         return b;
       }));
@@ -80,12 +80,12 @@ export async function vouchView(root: HTMLElement, request: string, user: string
   }
   const ask = (ASKS[asking.purpose || ''] || ASKS[''])(asking, user);
   const go: HTMLButtonElement = h('button', { type: 'button', class: 'button primary', onclick: async () => {
-    go.disabled = true;
+    const release = hold(go);
     error.textContent = '';
     try {
       const r = await post<{ go: string }>('/api/signin/vouch', { request });
       location.assign(r.go);
-    } catch (err) { error.textContent = errorText(err); go.disabled = false; }
+    } catch (err) { error.textContent = errorText(err); release(); }
   } }, ask.yes);
   clear(root);
   root.append(

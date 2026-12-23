@@ -1,7 +1,7 @@
 // Lines arrive at the node as copies named line@you; nothing of theirs moves. The preview sends
 // nothing.
 import { machineAdmin } from './instance.js';
-import { h, openDialog, fmtBytes, plural } from './dom.js';
+import { h, openDialog, fmtBytes, plural, hold } from './dom.js';
 import { get } from './api.js';
 import { runJob, getNodes, nodeUrls } from './jobs.js';
 import type { PeerRemote, Project, PushPreview, SignedIn } from './model.js';
@@ -63,7 +63,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
       const chosen = picked();
       if (!chosen.length) { error.textContent = 'choose at least one line.'; return; }
       reset();
-      previewBtn.disabled = true;
+      const release = hold(previewBtn);
       out.textContent = `asking ${who.value} what it already has…`;
       try {
         const job = await runJob(who.value, { action: 'push-preview', project, lines: chosen });
@@ -78,21 +78,27 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
         } else if (n > 0 || chosen.length) {
           sendBtn.disabled = false;
         }
-      } catch (err) { out.replaceChildren(); error.textContent = errorText(err); } finally { previewBtn.disabled = false; }
+      } catch (err) { out.replaceChildren(); error.textContent = errorText(err); } finally { release(); }
     }
 
     async function send() {
+      // "push" stays off after a failure, so focus goes to "preview", the next step.
+      const release = hold(previewBtn);
+      const onSend = document.activeElement === sendBtn;
       sendBtn.disabled = true;
-      previewBtn.disabled = true;
+      const failed = (text: string) => {
+        out.replaceChildren(); error.textContent = text; release();
+        if (onSend && document.activeElement === document.body) previewBtn.focus();
+      };
       error.textContent = '';
       out.textContent = `pushing to ${who.value}…`;
       try {
         const job = await runJob(who.value, { action: 'push', project, lines: picked() });
-        if (job.state === 'failed') { out.replaceChildren(); error.textContent = job.error!; previewBtn.disabled = false; return; }
+        if (job.state === 'failed') { failed(job.error!); return; }
         const r = job.result.report;
         out.replaceChildren(h('p', null, `pushed ${plural(r.snapshots, 'version')} (${fmtBytes(r.bytes)}). on ${who.value}: ${r.lines.join(', ') || 'no new lines'}. the people there can now merge it.`));
         onDone?.();
-      } catch (err) { out.replaceChildren(); error.textContent = errorText(err); previewBtn.disabled = false; }
+      } catch (err) { failed(errorText(err)); }
     }
 
     body.replaceChildren(

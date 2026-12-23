@@ -1,4 +1,4 @@
-import { h, fmtBytes } from './dom.js';
+import { h, fmtBytes, hold } from './dom.js';
 import { runJob, describeCheck, describeFetched, downloadLabel } from './jobs.js';
 import { errorText } from './util.js';
 export function fetchPanel(peer, project, onDone) {
@@ -13,7 +13,7 @@ export function fetchPanel(peer, project, onDone) {
         if (busy)
             return;
         busy = true;
-        lookBtn.disabled = true;
+        const release = hold(lookBtn);
         results.replaceChildren();
         status.className = 'muted';
         status.textContent = `asking ${peer} what’s new…`;
@@ -21,6 +21,7 @@ export function fetchPanel(peer, project, onDone) {
             const job = await runJob(peer, { action: 'check', ...(project ? { project } : {}) });
             if (job.state === 'failed') {
                 fail(job.error);
+                release();
                 return;
             }
             offer(job.result);
@@ -29,7 +30,7 @@ export function fetchPanel(peer, project, onDone) {
             fail(errorText(err));
         }
         busy = false;
-        lookBtn.disabled = false;
+        release();
     }
     function fail(text) {
         status.className = 'error';
@@ -60,7 +61,7 @@ export function fetchPanel(peer, project, onDone) {
         }
     }
     async function download(btn) {
-        btn.disabled = true;
+        const release = hold(btn);
         lookBtn.disabled = true;
         status.className = 'muted';
         status.textContent = `downloading from ${peer}… every piece is verified before it is stored.`;
@@ -68,7 +69,7 @@ export function fetchPanel(peer, project, onDone) {
             const job = await runJob(peer, { action: 'fetch', ...(project ? { project } : {}) });
             if (job.state === 'failed') {
                 fail(job.error);
-                btn.disabled = false;
+                release();
                 return;
             }
             const done = job.result.projects || [];
@@ -80,7 +81,7 @@ export function fetchPanel(peer, project, onDone) {
         }
         catch (err) {
             fail(errorText(err));
-            btn.disabled = false;
+            release();
         }
     }
     root.check = check;

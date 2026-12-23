@@ -1,6 +1,6 @@
 // A new version without a file or folder, with an optional permanent erase from every earlier
 // version.
-import { h, clear, fmtBytes, openDialog, plural } from './dom.js';
+import { h, clear, fmtBytes, openDialog, plural, hold } from './dom.js';
 import { post, urls } from './api.js';
 import type { PurgePlan } from './model.js';
 import { errorText } from './util.js';
@@ -63,7 +63,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
   const dialog: HTMLDialogElement = h('dialog', null,
     h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
       e.preventDefault();
-      submit.disabled = true;
+      const release = hold(submit);
       error.textContent = '';
       try {
         if (eraseBox.checked) await post(urls.purge(project), { paths: [path], confirm: project });
@@ -72,6 +72,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
         onDone();
       } catch (err) {
         error.textContent = errorText(err);
+        release();
         refresh();
       }
     } },

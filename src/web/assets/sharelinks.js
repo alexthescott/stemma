@@ -1,4 +1,4 @@
-import { h, clear, openDialog, fmtDate } from './dom.js';
+import { h, clear, openDialog, fmtDate, hold } from './dom.js';
 import { get, post, del } from './api.js';
 import { errorText } from './util.js';
 const base = (project) => `/api/projects/${encodeURIComponent(project)}/shares`;
@@ -41,9 +41,9 @@ export async function openPublicLinks(project, path) {
         form.addEventListener('submit', (e) => {
             e.preventDefault();
             const make = form.querySelector('button[type=submit]');
-            make.disabled = true;
+            const release = hold(make);
             post(base(project), { password: password.value, days: Number(days.value), allow_download: download.checked, ...(path ? { path } : {}) })
-                .then((r) => { void render(r.url); }, (err) => { make.disabled = false; fail(err); });
+                .then((r) => { void render(r.url); }, (err) => { release(); fail(err); });
         });
         body.append(h('p', { class: 'muted' }, `it opens the newest version${path ? ' of this file' : ''} as it is now; later uploads aren’t included.`), form);
         if (data.links.length) {

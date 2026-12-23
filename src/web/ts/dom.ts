@@ -160,15 +160,22 @@ export function keepFocusIn(layer: HTMLElement) {
   });
 }
 
+/** Disables a control while its work runs. The function returned enables it again and gives it back
+ *  the focus that disabling dropped to the page, unless the person has moved on. */
+export function hold(el: HTMLButtonElement | HTMLInputElement) {
+  const held = document.activeElement === el;
+  el.disabled = true;
+  return () => {
+    el.disabled = false;
+    if (held && document.activeElement === document.body) el.focus();
+  };
+}
+
 /** Runs `work` for a button: held while it runs, the old error cleared, a new one shown. */
 export async function act(btn: HTMLButtonElement, errBox: HTMLElement, work: () => Promise<unknown>) {
-  const held = document.activeElement === btn;
-  let failed = false;
-  btn.disabled = true;
+  const release = hold(btn);
   errBox.textContent = '';
-  try { await work(); } catch (e) { failed = true; errBox.textContent = errorText(e); } finally { btn.disabled = false; }
-  // Disabling a focused button drops focus to the page; give it back unless the person has moved on.
-  if (failed && held && document.activeElement === document.body) btn.focus();
+  try { await work(); } catch (e) { errBox.textContent = errorText(e); } finally { release(); }
 }
 
 /** For a page that redraws itself: notes which control in `old` has the keyboard, and returns a

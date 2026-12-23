@@ -127,23 +127,27 @@ export function keepFocusIn(layer) {
         }
     });
 }
+export function hold(el) {
+    const held = document.activeElement === el;
+    el.disabled = true;
+    return () => {
+        el.disabled = false;
+        if (held && document.activeElement === document.body)
+            el.focus();
+    };
+}
 export async function act(btn, errBox, work) {
-    const held = document.activeElement === btn;
-    let failed = false;
-    btn.disabled = true;
+    const release = hold(btn);
     errBox.textContent = '';
     try {
         await work();
     }
     catch (e) {
-        failed = true;
         errBox.textContent = errorText(e);
     }
     finally {
-        btn.disabled = false;
+        release();
     }
-    if (failed && held && document.activeElement === document.body)
-        btn.focus();
 }
 export function keepFocus(old, el) {
     if (!el || !old.contains(el))

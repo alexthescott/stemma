@@ -1,4 +1,4 @@
-import { h, clear, plural } from './dom.js';
+import { h, clear, plural, hold } from './dom.js';
 import { post, urls, ApiError } from './api.js';
 import { closeMenu } from './contextmenu.js';
 import { describeOp } from './editmodel.js';
@@ -27,7 +27,7 @@ export function drawPendingBar(box, { pending, project, edit }) {
     });
     saveBtn.addEventListener('click', async () => {
         err.textContent = '';
-        saveBtn.disabled = true;
+        const release = hold(saveBtn);
         try {
             const r = await post(urls.edit(project), {
                 line: edit.line, base: edit.base, create_from: edit.createFrom,
@@ -40,7 +40,7 @@ export function drawPendingBar(box, { pending, project, edit }) {
             err.textContent = e instanceof ApiError && e.status === 409
                 ? `${e.message}. discard your changes to see the newest version, or copy what you need first.`
                 : errorText(e, 'could not save.');
-            saveBtn.disabled = false;
+            release();
         }
     });
     message.addEventListener('keydown', (e) => { if (e.key === 'Enter') {

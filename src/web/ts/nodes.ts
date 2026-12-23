@@ -1,5 +1,5 @@
 // Fetching only adds copies named line@node; your own lines never move.
-import { h, clear, windowBox, fmtDate, act } from './dom.js';
+import { h, clear, windowBox, fmtDate, act, hold } from './dom.js';
 import { get, post } from './api.js';
 import { ago } from './ago.js';
 import { activityWords, getNodes, unpair, nodeUrls } from './jobs.js';
@@ -30,7 +30,7 @@ export async function nodesView(root: HTMLElement) {
 function thisNode(node: ThisNode, refresh: Refresh) {
   const invite = h('div', { class: 'invite-out', role: 'status', 'aria-live': 'polite' });
   const inviteBtn = h('button', { class: 'button', type: 'button', onclick: async () => {
-    inviteBtn.disabled = true;
+    const release = hold(inviteBtn);
     try {
       const r = await post<NodeInviteCode>(nodeUrls.invite);
       invite.replaceChildren(
@@ -38,7 +38,7 @@ function thisNode(node: ThisNode, refresh: Refresh) {
         h('p', { class: 'code-box' }, r.code),
         h('p', { class: 'muted' }, `on the other node: nodes ▸ “link to a node”, enter this node’s address and the code. both screens show a fingerprint; they should match what each side shows for the other (this node: ${r.fingerprint}).`));
     } catch (err) { invite.replaceChildren(h('p', { class: 'error' }, errorText(err))); }
-    inviteBtn.disabled = false;
+    release();
   } }, 'create an invite code');
 
   const url = h('input', { type: 'text', placeholder: 'the other node\u2019s address, starting with https or http', autocomplete: 'off', spellcheck: 'false', required: true });
@@ -103,7 +103,7 @@ function bigFetch(data: NodesOverview) {
   const linked = data.peers.filter((p) => p.url);
   const out = h('div', { class: 'fetch-all' });
   const btn = h('button', { class: 'button primary big', type: 'button', disabled: linked.length === 0, onclick: async () => {
-    btn.disabled = true;
+    const release = hold(btn);
     out.replaceChildren();
     const mine = linked.map((p) => {
       const panel = fetchPanel(p.name, null, () => {});
@@ -111,7 +111,7 @@ function bigFetch(data: NodesOverview) {
       return panel;
     });
     for (const panel of mine) await panel.check();
-    btn.disabled = false;
+    release();
     btn.textContent = 'fetch again';
   } }, 'fetch');
   return windowBox('what’s new', [
@@ -166,20 +166,20 @@ export function kindRow(p: Peer, refresh: Refresh) {
   const same = p.kind === 'same';
   const btn: HTMLButtonElement = h('button', { class: `button small${same ? '' : ' primary'}`, type: 'button', onclick: async () => {
     err.textContent = '';
-    btn.disabled = true;
+    const release = hold(btn);
     try {
       if (same) {
-        if (!confirm(`stop treating ${p.name} as your own node? nothing is removed; access stops being kept in step.`)) { btn.disabled = false; return; }
+        if (!confirm(`stop treating ${p.name} as your own node? nothing is removed; access stops being kept in step.`)) { release(); return; }
         await post(nodeUrls.kind(p.name), { kind: 'other' });
         refresh();
         return;
       }
       if (!p.url) throw new FormError(`there is no address for ${p.name}, so this browser can't be sent there to sign in. set its address first.`);
-      if (!confirm(`this means you sign in at ${p.url} with your own account, and that node then copies your projects and your access to them here when this node pulls. you stay an admin only on ${p.name}. your browser has to be able to open ${p.url}. continue?`)) { btn.disabled = false; return; }
+      if (!confirm(`this means you sign in at ${p.url} with your own account, and that node then copies your projects and your access to them here when this node pulls. you stay an admin only on ${p.name}. your browser has to be able to open ${p.url}. continue?`)) { release(); return; }
       const r = await post<{ go: string }>(nodeUrls.sameStart(p.name), {});
       try { sessionStorage.setItem(SAME_ACCOUNT_PEER, p.name); } catch { /* the page asks again */ }
       location.assign(r.go);
-    } catch (er) { err.textContent = errorText(er); btn.disabled = false; }
+    } catch (er) { err.textContent = errorText(er); release(); }
   } }, same ? 'set back to another person\u2019s' : 'this is my node too');
   return settingSection('node-kind', 'whose node is it', same
     ? `${p.name} is your own node: your projects and your access to them are kept in step when you sync.`

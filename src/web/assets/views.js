@@ -1,4 +1,4 @@
-import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash } from './dom.js';
+import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash, hold } from './dom.js';
 import { get, post, login, urls } from './api.js';
 import { deleteDialog } from './projectdialogs.js';
 import { hashFor } from './projecttypes.js';
@@ -22,7 +22,7 @@ export function loginView(root, signedIn) {
     const submit = h('button', { class: 'button primary', type: 'submit' }, 'log in');
     const passkey = h('button', { class: 'button', type: 'button', hidden: true, onclick: async () => {
             error.textContent = '';
-            passkey.disabled = true;
+            const release = hold(passkey);
             try {
                 onLoggedIn(await loginWithPasskey());
             }
@@ -30,7 +30,7 @@ export function loginView(root, signedIn) {
                 if (!(err instanceof PasskeyCancelled)) {
                     error.textContent = errorText(err, 'passkey sign-in failed');
                 }
-                passkey.disabled = false;
+                release();
             }
         } }, 'use a passkey');
     const passkeyRow = h('div', { class: 'passkey-row', hidden: true }, h('span', { class: 'or-line', 'aria-hidden': 'true' }, 'or'), passkey);
@@ -52,14 +52,14 @@ export function loginView(root, signedIn) {
         h('form', { class: 'stack', onsubmit: async (e) => {
                 e.preventDefault();
                 error.textContent = '';
-                submit.disabled = true;
+                const release = hold(submit);
                 try {
                     const r = await login(name.value, password.value);
                     onLoggedIn(r);
                 }
                 catch (err) {
                     error.textContent = errorText(err, 'could not reach the server');
-                    submit.disabled = false;
+                    release();
                 }
             } }, h('label', null, '> name', name), h('label', null, '> password', password), error, submit, passkeyRow, homeButtons(error))
     ], 'login-card'), ditherBand(25), h('p', { class: 'login-foot muted' }, 'self-hosted \u00b7 your files stay on your own machine \u00b7 no telemetry, ever')));
@@ -185,13 +185,13 @@ function waitForLook(root) {
 }
 function archivedSection(archived, refresh) {
     const row = (p) => h('li', { class: 'archived-row' }, h('span', { class: 'fname' }, p.name), h('span', { class: 'muted' }, `archived ${fmtDate(p.archived_at)}`), p.access === 'owner' && h('span', { class: 'row' }, h('button', { class: 'button small', onclick: async (e) => {
-            e.target.disabled = true;
+            const release = hold(e.target);
             try {
                 await post(urls.restore(p.name));
                 refresh();
             }
             catch (err) {
-                e.target.disabled = false;
+                release();
                 alert(errorText(err));
             }
         } }, 'restore'), h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, refresh) }, 'delete permanently\u2026')));

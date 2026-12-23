@@ -1,4 +1,4 @@
-import { h, windowBox } from './dom.js';
+import { h, windowBox, hold } from './dom.js';
 import { get, post } from './api.js';
 import { errorText } from './util.js';
 const CHOICES = [
@@ -39,7 +39,7 @@ export async function reachWindow() {
         const go = h('button', { class: 'button primary', type: 'button', onclick: async () => {
                 err.textContent = '';
                 note.textContent = picked === 'tailnet' ? 'setting up tailscale serve…' : 'saving…';
-                go.disabled = true;
+                const release = hold(go);
                 try {
                     const body = { mode: picked };
                     if (picked === 'public') {
@@ -56,7 +56,7 @@ export async function reachWindow() {
                 catch (e) {
                     note.textContent = '';
                     err.textContent = errorText(e);
-                    go.disabled = false;
+                    release();
                 }
             } }, 'use this');
         showPublic();

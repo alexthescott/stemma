@@ -1,4 +1,4 @@
-import { h, clear, fmtDate, openDialog, plural } from './dom.js';
+import { h, clear, fmtDate, openDialog, plural, hold } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import { errorText } from './util.js';
 import { formDialog } from './formdialog.js';
@@ -45,7 +45,7 @@ export function openTidyDialog({ project, lines, onDone }) {
     const go = h('button', { type: 'button', class: 'button primary' }, 'delete ticked lines');
     const dialog = h('dialog', { class: 'wide line-dialog' }, h('div', { class: 'stack' }, h('h2', null, 'tidy up merged lines'), h('p', { class: 'muted' }, 'every version on these lines is also in another line, so nothing is lost. they stay restorable for 14 days.'), ...boxes.map(({ l, box }) => h('label', { class: 'radio compact' }, box, h('span', null, h('strong', null, l.name), ` \u00b7 merged into ${l.merged_into}`))), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
     go.addEventListener('click', async () => {
-        go.disabled = true;
+        const release = hold(go);
         const gone = [];
         try {
             for (const { l, box } of boxes) {
@@ -61,7 +61,7 @@ export function openTidyDialog({ project, lines, onDone }) {
         }
         catch (err) {
             error.textContent = errorText(err);
-            go.disabled = false;
+            release();
             if (gone.length)
                 onDone(gone);
         }

@@ -1,4 +1,4 @@
-import { h, clear, windowBox, fmtBytes } from './dom.js';
+import { h, clear, windowBox, fmtBytes, hold } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
 import { errorText, poll } from './util.js';
 export async function welcomeView(root, sub) {
@@ -83,12 +83,12 @@ async function hostView(root) {
                 err.textContent = 'the two passwords are not the same.';
                 return;
             }
-            go.disabled = true;
+            const release = hold(go);
             try {
                 await post('/api/local/setup/host', { folder, admin_name: name.value.trim(), password: pass.value, internal_ok: internalOk.checked });
             }
             catch (e2) {
-                go.disabled = false;
+                release();
                 if (e2 instanceof ApiError && e2.needs === 'internal-ok') {
                     askInternal(true, e2.message);
                     return;

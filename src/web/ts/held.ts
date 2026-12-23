@@ -1,5 +1,5 @@
 import { afterPull, pullProject } from './jobs.js';
-import { h } from './dom.js';
+import { h, hold } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openPushDialog } from './push.js';
 import { errorText } from './util.js';
@@ -44,11 +44,11 @@ export async function heldRow(project: string, onDone: (line?: string) => void):
   const pull = () => {
     const note = h('span', { class: 'muted', role: 'status' });
     const btn = h('button', { type: 'button', class: 'button small', onclick: async () => {
-      btn.disabled = true;
+      const release = hold(btn);
       note.textContent = 'pulling…';
       try {
         afterPull(await pullProject(project), note, () => onDone());
-      } catch (err) { note.textContent = errorText(err); btn.disabled = false; }
+      } catch (err) { note.textContent = errorText(err); release(); }
     } }, 'pull');
     return h('span', { class: 'row' }, btn, note);
   };

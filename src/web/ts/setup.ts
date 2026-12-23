@@ -1,6 +1,6 @@
 // First run in client mode (src/server/client_setup.rs). The other choice, joining someone else's
 // node, is the connect form in folders.ts.
-import { h, clear, windowBox, fmtBytes } from './dom.js';
+import { h, clear, windowBox, fmtBytes, hold } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
 import type { Instance, SetupPlace } from './model.js';
 import { errorText, poll } from './util.js';
@@ -85,11 +85,11 @@ async function hostView(root: HTMLElement) {
     const folder = typed.value.trim() || chosen;
     if (!folder) { err.textContent = 'choose where the music will live.'; return; }
     if (pass.value !== again.value) { err.textContent = 'the two passwords are not the same.'; return; }
-    go.disabled = true;
+    const release = hold(go);
     try {
       await post('/api/local/setup/host', { folder, admin_name: name.value.trim(), password: pass.value, internal_ok: internalOk.checked });
     } catch (e2) {
-      go.disabled = false;
+      release();
       if (e2 instanceof ApiError && e2.needs === 'internal-ok') { askInternal(true, e2.message); return; }
       err.textContent = errorText(e2);
       return;

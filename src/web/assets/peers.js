@@ -1,5 +1,5 @@
 import { afterPull, peerSyncStatus, pullFinished, pullProject } from './jobs.js';
-import { h } from './dom.js';
+import { h, hold } from './dom.js';
 import { post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
 import { errorText } from './util.js';
@@ -66,14 +66,14 @@ export async function syncNowButton(project, detail, onDone) {
     const note = h('span', { class: 'muted', role: 'status' });
     const btn = h('button', { class: 'button', onclick: () => { void follow(pullProject(project)); } }, 'sync now');
     async function follow(pull) {
-        btn.disabled = true;
+        const release = hold(btn);
         note.textContent = 'syncing\u2026';
         try {
             afterPull(await pull, note, onDone);
         }
         catch (err) {
             note.textContent = `sync failed: ${errorText(err)}`;
-            btn.disabled = false;
+            release();
         }
     }
     if (status.running)

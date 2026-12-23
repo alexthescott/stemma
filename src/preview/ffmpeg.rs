@@ -332,6 +332,18 @@ mod tests {
                 assert!(read.is_ok(), "{name}: {read:?}");
             }
         }
+        // Still pictures in the HEIF container, which iPhones write as HEIC.
+        for (name, bytes) in [
+            ("a.avif", avif(&bin, dir.path())),
+            ("a.heic", heic(&bin, dir.path())),
+        ] {
+            if let Some(bytes) = bytes {
+                let file = dir.path().join(name);
+                std::fs::write(&file, bytes).unwrap();
+                let read = convert(&bin, &file, &null, limit);
+                assert!(read.is_ok(), "{name}: {read:?}");
+            }
+        }
         let inner = dir.path().join("a.wav");
         let list = dir.path().join("list.mp3");
         std::fs::write(
@@ -343,5 +355,77 @@ mod tests {
             convert(&bin, &list, &null, limit).is_err(),
             "a playlist is not opened"
         );
+    }
+
+    /// One frame of a test picture in `name`, or nothing when this ffmpeg lacks the encoder.
+    fn still(bin: &Path, dir: &Path, name: &str, codec: &str) -> Option<Vec<u8>> {
+        let file = dir.join(name);
+        let args = [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=64x64",
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            codec,
+        ];
+        let mut args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        args.push(file.as_os_str());
+        run(bin, &args, Duration::from_secs(60)).ok()?;
+        std::fs::read(file).ok()
+    }
+
+    fn avif(bin: &Path, dir: &Path) -> Option<Vec<u8>> {
+        still(bin, dir, "made.avif", "libaom-av1")
+    }
+
+    /// ffmpeg cannot write HEIC, so this wraps an HEVC frame it encoded in the HEIF item boxes.
+    fn heic(bin: &Path, dir: &Path) -> Option<Vec<u8>> {
+        fn bx(kind: &[u8; 4], body: &[&[u8]]) -> Vec<u8> {
+            let len = 8 + body.iter().map(|b| b.len()).sum::<usize>();
+            let mut out = u32::try_from(len).unwrap().to_be_bytes().to_vec();
+            out.extend_from_slice(kind);
+            body.iter().for_each(|b| out.extend_from_slice(b));
+            out
+        }
+        /// The body of the first box of this kind, found by its name.
+        fn find<'a>(file: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+            let at = file.windows(4).position(|w| w == kind)?;
+            let len = u32::from_be_bytes(file.get(at.checked_sub(4)?..at)?.try_into().ok()?);
+            file.get(at + 4..at - 4 + len as usize)
+        }
+        let mp4 = still(bin, dir, "made.mp4", "libx265")?;
+        let (config, frame) = (find(&mp4, b"hvcC")?, find(&mp4, b"mdat")?);
+        let full = [0u8; 4];
+        let ftyp = bx(b"ftyp", &[b"heic", &full, b"mif1", b"heic"]);
+        let meta = |offset: u32| {
+            let hdlr = bx(b"hdlr", &[&full, &full, b"pict", &[0; 13]]);
+            let pitm = bx(b"pitm", &[&full, &[0, 1]]);
+            let infe = bx(b"infe", &[&[2, 0, 0, 0], &[0, 1, 0, 0], b"hvc1", &[0]]);
+            let iinf = bx(b"iinf", &[&full, &[0, 1], &infe]);
+            // Version 0, 4-byte offsets and lengths: one item with one extent.
+            let iloc = bx(
+                b"iloc",
+                &[
+                    &full,
+                    &[0x44, 0, 0, 1, 0, 1, 0, 0, 0, 1],
+                    &offset.to_be_bytes(),
+                    &u32::try_from(frame.len()).unwrap().to_be_bytes(),
+                ],
+            );
+            let size = [0, 0, 0, 64, 0, 0, 0, 64];
+            let ipco = bx(
+                b"ipco",
+                &[&bx(b"hvcC", &[config]), &bx(b"ispe", &[&full, &size])],
+            );
+            let ipma = bx(b"ipma", &[&full, &[0, 0, 0, 1, 0, 1, 2, 0x81, 0x82]]);
+            let iprp = bx(b"iprp", &[&ipco, &ipma]);
+            bx(b"meta", &[&full, &hdlr, &pitm, &iloc, &iinf, &iprp])
+        };
+        let offset = u32::try_from(ftyp.len() + meta(0).len() + 8).unwrap();
+        Some([ftyp, meta(offset), bx(b"mdat", &[frame])].concat())
     }
 }

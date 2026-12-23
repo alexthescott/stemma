@@ -1,5 +1,5 @@
 import { machineAdmin } from './instance.js';
-import { h, openDialog, fmtBytes, plural } from './dom.js';
+import { h, openDialog, fmtBytes, plural, hold } from './dom.js';
 import { get } from './api.js';
 import { runJob, getNodes, nodeUrls } from './jobs.js';
 import { enc, errorText } from './util.js';
@@ -62,7 +62,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }) {
                 return;
             }
             reset();
-            previewBtn.disabled = true;
+            const release = hold(previewBtn);
             out.textContent = `asking ${who.value} what it already has…`;
             try {
                 const job = await runJob(who.value, { action: 'push-preview', project, lines: chosen });
@@ -87,20 +87,26 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }) {
                 error.textContent = errorText(err);
             }
             finally {
-                previewBtn.disabled = false;
+                release();
             }
         }
         async function send() {
+            const release = hold(previewBtn);
+            const onSend = document.activeElement === sendBtn;
             sendBtn.disabled = true;
-            previewBtn.disabled = true;
+            const failed = (text) => {
+                out.replaceChildren();
+                error.textContent = text;
+                release();
+                if (onSend && document.activeElement === document.body)
+                    previewBtn.focus();
+            };
             error.textContent = '';
             out.textContent = `pushing to ${who.value}…`;
             try {
                 const job = await runJob(who.value, { action: 'push', project, lines: picked() });
                 if (job.state === 'failed') {
-                    out.replaceChildren();
-                    error.textContent = job.error;
-                    previewBtn.disabled = false;
+                    failed(job.error);
                     return;
                 }
                 const r = job.result.report;
@@ -108,9 +114,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }) {
                 onDone?.();
             }
             catch (err) {
-                out.replaceChildren();
-                error.textContent = errorText(err);
-                previewBtn.disabled = false;
+                failed(errorText(err));
             }
         }
         body.replaceChildren(h('p', { class: 'muted' }, 'pushing sends whole versions. it adds copies on the other node and never moves or merges anything there.'), h('label', null, 'send to', who), h('fieldset', { class: 'lines-pick' }, h('legend', null, 'lines'), ...boxes), out, error, h('div', { class: 'row end' }, close, previewBtn, sendBtn));

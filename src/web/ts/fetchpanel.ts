@@ -1,5 +1,5 @@
 // Looking changes nothing; the download is a second, separate press.
-import { h, fmtBytes } from './dom.js';
+import { h, fmtBytes, hold } from './dom.js';
 import { runJob, describeCheck, describeFetched, downloadLabel } from './jobs.js';
 import type { CheckResult, FetchedProject } from './model.js';
 import { errorText } from './util.js';
@@ -21,17 +21,17 @@ export function fetchPanel(peer: string, project: string | null, onDone?: () => 
   async function check() {
     if (busy) return;
     busy = true;
-    lookBtn.disabled = true;
+    const release = hold(lookBtn);
     results.replaceChildren();
     status.className = 'muted';
     status.textContent = `asking ${peer} what’s new…`;
     try {
       const job = await runJob(peer, { action: 'check', ...(project ? { project } : {}) });
-      if (job.state === 'failed') { fail(job.error!); return; }
+      if (job.state === 'failed') { fail(job.error!); release(); return; }
       offer(job.result);
     } catch (err) { fail(errorText(err)); }
     busy = false;
-    lookBtn.disabled = false;
+    release();
   }
 
   function fail(text: string) {
@@ -66,20 +66,20 @@ export function fetchPanel(peer: string, project: string | null, onDone?: () => 
   }
 
   async function download(btn: HTMLButtonElement) {
-    btn.disabled = true;
+    const release = hold(btn);
     lookBtn.disabled = true;
     status.className = 'muted';
     status.textContent = `downloading from ${peer}… every piece is verified before it is stored.`;
     try {
       const job = await runJob(peer, { action: 'fetch', ...(project ? { project } : {}) });
-      if (job.state === 'failed') { fail(job.error!); btn.disabled = false; return; }
+      if (job.state === 'failed') { fail(job.error!); release(); return; }
       const done: FetchedProject[] = job.result.projects || [];
       status.className = 'muted';
       status.textContent = describeFetched(done, peer, fmtBytes);
       btn.remove();
       lookBtn.disabled = false;
       onDone?.();
-    } catch (err) { fail(errorText(err)); btn.disabled = false; }
+    } catch (err) { fail(errorText(err)); release(); }
   }
 
   root.check = check;

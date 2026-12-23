@@ -1,7 +1,7 @@
 // Timestamped comments on a track: marks on the waveform and a list under the player, sorted by
 // time. A comment belongs to the file content it was written on, so an older version in history
 // shows its own and the current one only its own (they are file notes with a place).
-import { h, fmtDuration } from './dom.js';
+import { h, fmtDuration, hold } from './dom.js';
 import { audio } from './player.js';
 import { byline } from './avatar.js';
 import { errorText } from './util.js';
@@ -24,8 +24,8 @@ export function commentsPanel(meta: FileMeta | null, hash: string) {
 
   const attempt = async (btn: HTMLButtonElement | null, fn: () => Promise<unknown>) => {
     error.textContent = '';
-    if (btn) btn.disabled = true;
-    try { await fn(); } catch (e) { error.textContent = errorText(e); } finally { if (btn?.isConnected) btn.disabled = false; }
+    const release = btn && hold(btn);
+    try { await fn(); } catch (e) { error.textContent = errorText(e); } finally { if (btn?.isConnected) release!(); }
   };
   const seek = (ms: number) => { audio.currentTime = ms / 1000; };
   const find = () => document.querySelector<WavePlayer>('.player[data-key]');

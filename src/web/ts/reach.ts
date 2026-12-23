@@ -1,6 +1,6 @@
 // Same choice as `stemma install --reach` (src/server/reach.rs). Stemma itself stays on loopback;
 // the reach is what sits in front. A change to this computer, so it asks for the passkey.
-import { h, windowBox } from './dom.js';
+import { h, windowBox, hold } from './dom.js';
 import { get, post } from './api.js';
 import type { ReachState, ReachMode } from './model.js';
 import { errorText } from './util.js';
@@ -49,7 +49,7 @@ export async function reachWindow(): Promise<HTMLElement> {
     const go: HTMLButtonElement = h('button', { class: 'button primary', type: 'button', onclick: async () => {
       err.textContent = '';
       note.textContent = picked === 'tailnet' ? 'setting up tailscale serve…' : 'saving…';
-      go.disabled = true;
+      const release = hold(go);
       try {
         const body: Record<string, string> = { mode: picked };
         if (picked === 'public') {
@@ -64,7 +64,7 @@ export async function reachWindow(): Promise<HTMLElement> {
       } catch (e) {
         note.textContent = '';
         err.textContent = errorText(e);
-        go.disabled = false;
+        release();
       }
     } }, 'use this');
     showPublic();

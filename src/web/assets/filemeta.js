@@ -1,4 +1,4 @@
-import { h, fmtDate } from './dom.js';
+import { h, fmtDate, hold } from './dom.js';
 import { get, post, del } from './api.js';
 import { byline } from './avatar.js';
 import { errorText } from './util.js';
@@ -105,8 +105,7 @@ export function fileMetaPanel(meta, hash) {
     const error = h('p', { class: 'error', role: 'alert' });
     const attempt = async (btn, fn) => {
         error.textContent = '';
-        if (btn)
-            btn.disabled = true;
+        const release = btn && hold(btn);
         try {
             await fn();
         }
@@ -115,7 +114,7 @@ export function fileMetaPanel(meta, hash) {
         }
         finally {
             if (btn && btn.isConnected)
-                btn.disabled = false;
+                release();
         }
     };
     const favBtn = h('button', { type: 'button', class: 'button small fav' });

@@ -24,8 +24,6 @@
 ## Planned, not started (from the code scan, 2026-12-21)
 * Types that rule out mix-ups: separate types for project ids, user ids and node keys, and enums for sessions and jobs.
   Plan: [type-safety-plan.md](type-safety-plan.md).
-* Tidy-up leftovers: buttons that don't fit the shared helper, and a UI check that can fail by chance.
-  See [tidy-up-plan.md](tidy-up-plan.md).
 
 ## Tray on Linux
 `stemma tray` runs on macOS and Windows (`src/tray/shell.rs`). `src/tray/model.rs` (state, menu text, notifications) and `src/tray/mark.rs` (the icon's pixels) is platform

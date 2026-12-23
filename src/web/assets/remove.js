@@ -1,4 +1,4 @@
-import { h, clear, fmtBytes, openDialog, plural } from './dom.js';
+import { h, clear, fmtBytes, openDialog, plural, hold } from './dom.js';
 import { post, urls } from './api.js';
 import { errorText } from './util.js';
 export function openRemoveDialog({ project, line, path, isDir, canErase, onDone }) {
@@ -58,7 +58,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
     nameInput.addEventListener('input', refresh);
     const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
             e.preventDefault();
-            submit.disabled = true;
+            const release = hold(submit);
             error.textContent = '';
             try {
                 if (eraseBox.checked)
@@ -70,6 +70,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
             }
             catch (err) {
                 error.textContent = errorText(err);
+                release();
                 refresh();
             }
         } }, h('h2', null, `remove \u201C${path}\u201D?`), h('p', null, `this saves a new version of \u201C${line}\u201D without this ${what}. earlier versions keep it, so you can still go back.`), canErase && h('label', { class: 'radio', for: 'erase-box' }, eraseBox, h('span', null, h('strong', null, 'also erase it from every earlier version, permanently'), h('br'), h('span', { class: 'muted' }, 'rewrites this project\u2019s history so the files are gone from the node.'))), preview, nameRow, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), submit)));

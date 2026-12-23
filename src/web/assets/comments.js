@@ -1,4 +1,4 @@
-import { h, fmtDuration } from './dom.js';
+import { h, fmtDuration, hold } from './dom.js';
 import { audio } from './player.js';
 import { byline } from './avatar.js';
 import { errorText } from './util.js';
@@ -14,8 +14,7 @@ export function commentsPanel(meta, hash) {
     let replyTo = null;
     const attempt = async (btn, fn) => {
         error.textContent = '';
-        if (btn)
-            btn.disabled = true;
+        const release = btn && hold(btn);
         try {
             await fn();
         }
@@ -24,7 +23,7 @@ export function commentsPanel(meta, hash) {
         }
         finally {
             if (btn?.isConnected)
-                btn.disabled = false;
+                release();
         }
     };
     const seek = (ms) => { audio.currentTime = ms / 1000; };

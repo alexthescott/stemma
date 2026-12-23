@@ -1,6 +1,6 @@
 // Labels, notes, favorites and play counts belong to the file's content within the project, so they follow it
 // across versions and lines. Everything user-written goes in as text.
-import { h, fmtDate } from './dom.js';
+import { h, fmtDate, hold } from './dom.js';
 import { get, post, del } from './api.js';
 import type { FileMetaData, FileNote } from './model.js';
 import { byline } from './avatar.js';
@@ -104,11 +104,11 @@ export function fileMetaPanel(meta: FileMeta | null, hash: string) {
   const error = h('p', { class: 'error', role: 'alert' });
   const attempt = async (btn: HTMLButtonElement | null, fn: () => Promise<unknown>) => {
     error.textContent = '';
-    if (btn) btn.disabled = true;
+    const release = btn && hold(btn);
     try { await fn(); } catch (err) {
       error.textContent = errorText(err);
     } finally {
-      if (btn && btn.isConnected) btn.disabled = false;
+      if (btn && btn.isConnected) release!();
     }
   };
 

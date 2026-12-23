@@ -1,6 +1,6 @@
 // The server validates every value (repo/prefs.rs) and computes text shades for custom colors.
 import { machineAdmin } from './instance.js';
-import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
+import { h, clear, windowBox, ditherBand, tabStrip, hold } from './dom.js';
 import { storageView } from './storage.js';
 import { get, post } from './api.js';
 import { moveHomeDialog, passwordDialog, nameDialog, passkeysDialog, devicesDialog } from './accounts.js';
@@ -169,14 +169,14 @@ async function aboutBox(role: Role) {
   if (role === 'admin') {
     const btn = h('button', { type: 'button', class: 'button' }, 'check for updates');
     btn.addEventListener('click', async () => {
-      btn.disabled = true;
+      const release = hold(btn);
       result.textContent = 'asking github…';
       try {
         const r = await post<UpdateCheck>('/api/update-check');
         result.replaceChildren(...(r.newer ? newerRelease(r) : [`you have the newest release (${r.current}).`]));
       } catch (err) {
         result.textContent = errorText(err, 'could not reach the release list.');
-      } finally { btn.disabled = false; }
+      } finally { release(); }
     });
     kids.push(h('p', { class: 'tagline' }, 'stemma never looks for updates by itself. this asks github.com once, now, and sends nothing about you or this node.'), btn);
   }

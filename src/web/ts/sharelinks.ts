@@ -1,6 +1,6 @@
 // The owner's side of public share links (docs/decisions/2026-12-19-share-links.md): turn them on,
 // make one, revoke one. The address is shown once, when it is made: only its hash is kept.
-import { h, clear, openDialog, fmtDate } from './dom.js';
+import { h, clear, openDialog, fmtDate, hold } from './dom.js';
 import { get, post, del } from './api.js';
 import { errorText } from './util.js';
 
@@ -54,9 +54,9 @@ export async function openPublicLinks(project: string, path?: string) {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const make = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
-      make.disabled = true; // a second press would make a second link and lose the first address
+      const release = hold(make); // a second press would make a second link and lose the first address
       post<{ url: string }>(base(project), { password: password.value, days: Number(days.value), allow_download: download.checked, ...(path ? { path } : {}) })
-        .then((r) => { void render(r.url); }, (err) => { make.disabled = false; fail(err); });
+        .then((r) => { void render(r.url); }, (err) => { release(); fail(err); });
     });
     body.append(h('p', { class: 'muted' }, `it opens the newest version${path ? ' of this file' : ''} as it is now; later uploads aren’t included.`), form);
     if (data.links.length) {
