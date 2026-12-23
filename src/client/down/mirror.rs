@@ -2,6 +2,7 @@ use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
 use super::super::localcopy::InFolder;
 use super::super::lock::with_fresh_link;
+use super::super::progress::Progress;
 use super::super::scan;
 use super::super::sync::connect;
 use super::super::Voice;
@@ -352,6 +353,9 @@ fn mirror_once_held(
         http: &http,
         project: &link.project,
     };
+    // As an ordinary pull: written for the page, `status` and the tray while it runs.
+    let progress = std::sync::Arc::new(Progress::default());
+    let _progress_file = super::super::progress::mirror_for(cfg, &id, "down", &progress);
     let mut applied = mirror_apply(
         root,
         &local,
@@ -359,7 +363,7 @@ fn mirror_once_held(
         &target,
         &source,
         &trash,
-        &ApplyOptions::default(),
+        &ApplyOptions::reporting_to(&progress),
     )?;
     let folders = match_folders(root, &scanned.dirs, &target_dirs)?;
     applied.folders_made = folders.made;

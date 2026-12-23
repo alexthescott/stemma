@@ -6,7 +6,7 @@ use super::{not_found, Upload};
 use crate::model::{Hash, Manifest};
 use crate::repo::CommitInfo;
 use crate::repo::{Access, Repo, RepoError};
-use crate::server::error::blocking;
+use crate::server::error::{blocking, NO_CHANGES};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -255,7 +255,8 @@ fn outcome_response(outcome: Outcome) -> ApiResult<Response> {
             .into_response()),
         Outcome::NoChanges => Err(ApiError::conflict(
             "no changes: this upload matches the current version",
-        )),
+        )
+        .with_fields(json!({ "code": NO_CHANGES }))),
         Outcome::Gone(paths) => Err(ApiError::conflict(format!(
             "{} of the uploaded files are no longer on this node, so nothing was saved; upload \
              them again",

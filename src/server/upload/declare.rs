@@ -1,7 +1,7 @@
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
-use super::{classify, snapshot_of, with_upload, Staged, Verdict, MAX_FILES_PER_UPLOAD};
+use super::{classify, with_upload, Staged, Verdict, MAX_FILES_PER_UPLOAD};
 use crate::ingest::IgnoreRules;
 use crate::model::{Hash, Manifest, ManifestEntry};
 use crate::repo::Who;
@@ -174,10 +174,12 @@ pub async fn declare(
 ) -> ApiResult<Json<Value>> {
     check_declare_size(&body)?;
     let files = body.files.unwrap_or_default();
-    let up = snapshot_of(&state, &id, sess.user_id)?;
+    // Only these three: a whole copy of the upload would carry every file received so far.
+    let (rules, project, line) = with_upload(&state, &id, sess.user_id, |u| {
+        Ok((u.rules.clone(), u.project.clone(), u.line.clone()))
+    })?;
     let (uid, role) = (sess.user_id, sess.role);
-    let rules = up.rules.clone();
-    let (project, line) = (up.project.clone(), up.line.clone());
+    let dir_rules = rules.clone();
     let declared_dirs = body.dirs;
     let manifests = state
         .with_read(move |r| {
@@ -196,7 +198,7 @@ pub async fn declare(
 
     let (dirs, bad_dirs) = match declared_dirs {
         Some(list) => {
-            let (kept, bad) = sort_dirs(&up.rules, list);
+            let (kept, bad) = sort_dirs(&dir_rules, list);
             (Some(kept), bad)
         }
         None => (None, Vec::new()),

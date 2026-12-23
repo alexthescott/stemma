@@ -5,6 +5,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
 
+/// The `code` of the 409 for a save that would change nothing; clients go by it, not the words.
+pub const NO_CHANGES: &str = "no_changes";
+
 #[derive(Debug)]
 pub struct ApiError {
     pub status: StatusCode,

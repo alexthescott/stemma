@@ -283,7 +283,8 @@ pub async fn edit(
             .into_response()),
         Saved::Unchanged => Err(ApiError::conflict(
             "no changes: these edits leave the version exactly as it was",
-        )),
+        )
+        .with_fields(serde_json::json!({ "code": super::error::NO_CHANGES }))),
         Saved::Made {
             snapshot,
             line,

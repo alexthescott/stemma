@@ -82,7 +82,7 @@ pub struct DeleteParams {
     confirm: Option<String>,
 }
 
-/// Frees the files only this project used. Owner (or admin) only, and the name must be repeated.
+/// Frees the files only this project used. Owner only, and the name must be repeated.
 /// Works on archived projects; [`archive_project`] is the gentle kind.
 pub async fn delete_project(
     State(state): State<AppState>,
@@ -191,7 +191,7 @@ pub struct PurgeBody {
     confirm: Option<String>,
 }
 
-/// Owner (or admin) only; `dry_run` only reports, otherwise the name must be repeated. Never
+/// Owner only; `dry_run` only reports, otherwise the name must be repeated. Never
 /// touches other projects, mirrored lines or peers; the response says which still hold the files.
 pub async fn purge_history(
     State(state): State<AppState>,

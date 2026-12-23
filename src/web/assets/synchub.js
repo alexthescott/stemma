@@ -267,6 +267,8 @@ export async function syncHubView(root, tab, me, again, isStale) {
         return;
     const noNode = instance().kind === 'client' && !!ov && !ov.remotes.length;
     const data = 'failed' in loaded ? null : loaded;
+    for (const why of ov?.unreadable ?? [])
+        unread.push(`sync settings on this computer: ${why}`);
     if ('failed' in loaded && !noNode)
         unread.push(`projects: ${errorText(loaded.failed)}`);
     if (data?.nodesError)

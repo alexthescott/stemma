@@ -158,7 +158,7 @@ pub(super) async fn available(
     let enabled = state.passkey_host_allowed(&headers, browser);
     let rp_id = state.rp_id_for(browser).to_owned();
     // why: docs/architecture.md, "Passkeys (WebAuthn)"
-    let registered = enabled && state.with_repo(move |r| r.any_passkey_for(&rp_id)).await?;
+    let registered = enabled && state.with_read(move |r| r.any_passkey_for(&rp_id)).await?;
     Ok(Json(
         json!({ "enabled": enabled, "registered": registered }),
     ))
@@ -233,7 +233,7 @@ pub(super) async fn login_finish(
 
     let lookup_hex = cred_hex.clone();
     let found = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let Some((uid, uname, _role)) = r.user_by_webauthn_handle(&handle)? else {
                 return Ok(None);
             };
@@ -375,7 +375,7 @@ pub(super) async fn list_credentials(
 ) -> ApiResult<Json<Value>> {
     let user_id = s.user_id;
     let (creds, keys) = state
-        .with_repo(move |r| Ok((r.credentials_for_user(user_id)?, r.passkeys_by_id(user_id)?)))
+        .with_read(move |r| Ok((r.credentials_for_user(user_id)?, r.passkeys_by_id(user_id)?)))
         .await?;
     // The algorithm only, never the key: a passkey's public key is what a quantum attacker
     // would need (docs/crypto.md, "Passkeys").
@@ -444,7 +444,7 @@ pub(super) async fn confirm_start(
     confirm_allowed(&s, browser)?;
     let user_id = s.user_id;
     let stored = state
-        .with_repo(move |r| r.stored_passkeys_for_user(user_id))
+        .with_read(move |r| r.stored_passkeys_for_user(user_id))
         .await?;
     let passkeys: Vec<Passkey> = stored
         .iter()
@@ -528,7 +528,7 @@ pub(super) async fn confirm_finish(
         })?;
     let cred_hex = hex(auth.cred_id());
     let stored = state
-        .with_repo(move |r| r.stored_passkeys_for_user(user_id))
+        .with_read(move |r| r.stored_passkeys_for_user(user_id))
         .await?;
     if let Some(found) = stored.into_iter().find(|p| p.cred_id == cred_hex) {
         let mut passkey: Passkey =

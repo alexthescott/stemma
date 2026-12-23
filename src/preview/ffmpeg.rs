@@ -9,8 +9,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Before every `-i` of a user's file: ffmpeg sniffs content, so a crafted "audio" file can be a
-/// playlist naming files or URLs; with only `file` and `pipe` it cannot reach the network.
-pub const SAFE_INPUT: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
+/// playlist naming files or URLs. With only `file` and `pipe` it cannot reach the network, and only
+/// the containers below are opened, none of which names another file. A format missing here
+/// loses its previews, so add it to the test with it.
+pub const SAFE_INPUT: [&str; 4] = [
+    "-protocol_whitelist",
+    "file,pipe",
+    "-format_whitelist",
+    "wav,w64,aiff,flac,mp3,aac,ogg,caf,asf,mov,matroska,avi,flv,mpeg,mpegts,\
+     image2,png_pipe,jpeg_pipe,tiff_pipe,bmp_pipe,webp_pipe,gif,gif_pipe",
+];
 
 /// A hard limit on how long one media file may be decoded or encoded (6 hours of audio).
 pub const MAX_MEDIA_SECS: &str = "21600";
@@ -187,12 +195,8 @@ pub fn convert(
     args: &[&std::ffi::OsStr],
     timeout: Duration,
 ) -> Result<(), Failure> {
-    let mut all: Vec<&std::ffi::OsStr> = vec![
-        SAFE_INPUT[0].as_ref(),
-        SAFE_INPUT[1].as_ref(),
-        "-i".as_ref(),
-        src.as_os_str(),
-    ];
+    let mut all: Vec<&std::ffi::OsStr> = SAFE_INPUT.iter().map(AsRef::as_ref).collect();
+    all.extend(["-i".as_ref(), src.as_os_str()]);
     all.extend_from_slice(args);
     run(ffmpeg, &all, timeout)
 }
@@ -273,5 +277,71 @@ pub(crate) fn run_reporting(
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => return Err(e.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn every_accepted_format_opens_and_a_playlist_does_not() {
+        let Some(bin) = MediaTools::detect().ffmpeg else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let null: [&OsStr; 3] = ["-f", "null", "-"].map(OsStr::new);
+        let limit = Duration::from_secs(60);
+        // Sound and video extensions the app previews or converts, as ffmpeg writes each.
+        for (name, codec) in [
+            ("a.wav", "pcm_s24le"),
+            ("a.aif", "pcm_s16be"),
+            ("a.aiff", "pcm_s16be"),
+            ("a.flac", "flac"),
+            ("a.mp3", "libmp3lame"),
+            ("a.m4a", "aac"),
+            ("a.aac", "aac"),
+            ("a.ogg", "libvorbis"),
+            ("a.oga", "flac"),
+            ("a.opus", "libopus"),
+            ("a.caf", "pcm_s16le"),
+            ("a.wma", "wmav2"),
+            ("a.mp4", "aac"),
+            ("a.m4v", "aac"),
+            ("a.mov", "pcm_s16le"),
+            ("a.webm", "libopus"),
+        ] {
+            let file = dir.path().join(name);
+            let made = run(
+                &bin,
+                &[
+                    OsStr::new("-f"),
+                    OsStr::new("lavfi"),
+                    OsStr::new("-i"),
+                    OsStr::new("sine=frequency=440:duration=0.2"),
+                    OsStr::new("-c:a"),
+                    OsStr::new(codec),
+                    file.as_os_str(),
+                ],
+                limit,
+            );
+            // An ffmpeg built without this encoder has nothing to say about reading it.
+            if made.is_ok() {
+                let read = convert(&bin, &file, &null, limit);
+                assert!(read.is_ok(), "{name}: {read:?}");
+            }
+        }
+        let inner = dir.path().join("a.wav");
+        let list = dir.path().join("list.mp3");
+        std::fs::write(
+            &list,
+            format!("ffconcat version 1.0\nfile '{}'\n", inner.display()),
+        )
+        .unwrap();
+        assert!(
+            convert(&bin, &list, &null, limit).is_err(),
+            "a playlist is not opened"
+        );
     }
 }

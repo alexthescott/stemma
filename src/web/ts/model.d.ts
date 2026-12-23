@@ -286,6 +286,8 @@ export interface LocalOverview {
   folders: FolderSummary[];
   remotes: LocalRemote[];
   not_following: NotFollowed[];
+  /** Settings files on this computer that could not be read, so the lists above may be short. */
+  unreadable: string[];
   mode: string;
   checked_at?: number | null;
 }

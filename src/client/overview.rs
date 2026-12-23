@@ -117,13 +117,22 @@ pub(crate) fn or_say<T: Default>(read: super::error::ClientResult<T>) -> T {
     })
 }
 
+/// `or_say`, noting the failure for the page as well.
+fn or_note<T: Default>(read: super::error::ClientResult<T>, unreadable: &mut Vec<String>) -> T {
+    if let Err(e) = &read {
+        unreadable.push(e.to_string());
+    }
+    or_say(read)
+}
+
 /// Slow with many folders to hash or a far node: callers keep the result and refresh on request.
 pub fn build(cfg: &Path, now: u64) -> Value {
-    let all = or_say(links::load(cfg));
+    let mut unreadable = Vec::new();
+    let all = or_note(links::load(cfg), &mut unreadable);
     let folders: Vec<Value> = all.links.iter().map(|l| folder_json(l, cfg)).collect();
 
     super::nodes::tidy(cfg);
-    let signed_in = or_say(creds::load(cfg));
+    let signed_in = or_note(creds::load(cfg), &mut unreadable);
     let mut remotes = Vec::new();
     let mut shared = Vec::new();
     for (server, entry) in &signed_in.servers {
@@ -151,6 +160,7 @@ pub fn build(cfg: &Path, now: u64) -> Value {
         "remotes": remotes,
         "folders": folders,
         "not_following": shared,
+        "unreadable": unreadable,
     })
 }
 
@@ -188,6 +198,15 @@ mod tests {
         assert_eq!(v["remotes"].as_array().unwrap().len(), 1);
         assert_eq!(v["remotes"][0]["state"], "unreachable");
         assert!(v["remotes"][0]["error"].is_string());
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_named_for_the_page() {
+        let cfg = tempfile::tempdir().unwrap();
+        assert_eq!(build(cfg.path(), 1)["unreadable"], json!([]));
+        std::fs::write(cfg.path().join("links.toml"), b"[ not toml").unwrap();
+        let v = build(cfg.path(), 1);
+        assert_eq!(v["unreadable"].as_array().unwrap().len(), 1, "{v}");
     }
 
     #[test]

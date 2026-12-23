@@ -1184,10 +1184,9 @@ async fn a_replacing_upload_keeps_the_empty_folders_it_declares_and_drops_the_re
     c.put(&id, "song.wav", b"song".to_vec()).await;
     c.declare_dirs(&id, json!(["Samples/Empty", "Ableton Project Info"]))
         .await;
-    assert_eq!(
-        c.commit(&id, "", "replace").await.status,
-        StatusCode::CONFLICT
-    );
+    let same = c.commit(&id, "", "replace").await;
+    assert_eq!(same.status, StatusCode::CONFLICT);
+    assert_eq!(same.json()["code"], "no_changes", "clients go by the code");
 
     // Only folders differ: still a version. A folder that now has a file in it is no longer empty.
     let id = c.create("album").await;

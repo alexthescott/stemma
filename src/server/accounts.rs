@@ -180,7 +180,7 @@ pub(super) async fn verify_current_password(
     let key = format!("pw:{}", s.user_id);
     begin_attempt(state, &key)?;
     let name = s.name.clone();
-    let stored = state.with_repo(move |r| r.user_for_login(&name)).await?;
+    let stored = state.with_read(move |r| r.user_for_login(&name)).await?;
     let Some((_, phc)) = stored else {
         return Err(ApiError::unauthorized());
     };

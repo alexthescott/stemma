@@ -306,10 +306,12 @@ fn commit_upload(
         &format!("/api/uploads/{session_id}/commit"),
         &json!({ "mode": "replace", "base": base, "on_mismatch": "branch", "message": message }),
     )?;
+    // A node from before `code` says it only in words.
     let nothing_new = r.status == 409
-        && r.body["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("no changes"));
+        && (r.body["code"] == "no_changes"
+            || r.body["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("no changes")));
     if nothing_new {
         return Ok(None);
     }

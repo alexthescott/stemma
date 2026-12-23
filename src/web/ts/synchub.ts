@@ -302,6 +302,7 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: Me, again:
   // Folders here and no node signed in: there is nobody to ask about projects, which is not a failure.
   const noNode = instance().kind === 'client' && !!ov && !ov.remotes.length;
   const data = 'failed' in loaded ? null : loaded;
+  for (const why of ov?.unreadable ?? []) unread.push(`sync settings on this computer: ${why}`);
   if ('failed' in loaded && !noNode) unread.push(`projects: ${errorText(loaded.failed)}`);
   if (data?.nodesError) unread.push(`linked nodes: ${errorText(data.nodesError)}`);
   const err = h('p', { class: 'error', role: 'alert' });

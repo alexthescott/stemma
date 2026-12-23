@@ -169,12 +169,8 @@ pub fn convert(
     progress: Arc<AtomicU64>,
 ) -> Result<(), Failure> {
     let planned = plan(target, source);
-    let mut args: Vec<&OsStr> = vec![
-        ffmpeg::SAFE_INPUT[0].as_ref(),
-        ffmpeg::SAFE_INPUT[1].as_ref(),
-        "-i".as_ref(),
-        src.as_os_str(),
-    ];
+    let mut args: Vec<&OsStr> = ffmpeg::SAFE_INPUT.iter().map(OsStr::new).collect();
+    args.extend(["-i".as_ref(), src.as_os_str()]);
     args.extend(planned.iter().map(OsStr::new));
     args.push(dest.as_os_str());
     ffmpeg::run_reporting(ffmpeg_bin, &args, TIMEOUT, Some(progress))

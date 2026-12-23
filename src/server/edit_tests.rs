@@ -190,10 +190,9 @@ async fn bad_changes_save_nothing() {
         StatusCode::BAD_REQUEST
     );
     assert_eq!(try_ops(json!([])).await.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        try_ops(json!([{"op": "move", "from": "notes.txt", "to": "x.txt"}, {"op": "move", "from": "x.txt", "to": "notes.txt"}])).await.status,
-        StatusCode::CONFLICT
-    );
+    let unchanged = try_ops(json!([{"op": "move", "from": "notes.txt", "to": "x.txt"}, {"op": "move", "from": "x.txt", "to": "notes.txt"}])).await;
+    assert_eq!(unchanged.status, StatusCode::CONFLICT);
+    assert_eq!(unchanged.json()["code"], "no_changes");
     assert_eq!(
         full_head(app, &w.olga, "main").await,
         base,

@@ -47,7 +47,7 @@ pub(crate) async fn check_credentials(
         })?;
 
     let who = name.to_owned();
-    let user = state.with_repo(move |r| r.user_for_login(&who)).await?;
+    let user = state.with_read(move |r| r.user_for_login(&who)).await?;
     let (user_id, phc) = match &user {
         Some((id, hash)) => (Some(*id), hash.clone()),
         None => (None, state.0.dummy_hash.clone()),
