@@ -25,7 +25,21 @@ pub struct Joined {
     pub name: String,
     /// Normalized.
     pub url: String,
+    /// What it calls this node.
+    pub me: String,
 }
+
+/// What the other node should call this one.
+#[derive(Clone, Copy, Debug)]
+pub enum CallMe<'a> {
+    /// The person's own choice: a clash is theirs to settle.
+    Exactly(&'a str),
+    /// The computer's name, numbered when the other node already knows one called that.
+    Like(&'a str),
+}
+
+/// How many numbered names are tried before giving up.
+const NAME_TRIES: u32 = 20;
 
 use crate::platform::now_secs as now;
 
@@ -73,15 +87,61 @@ pub fn check_not_replaced(peers: &[(crate::repo::Peer, PubKey)], url: &str) -> R
     Ok(())
 }
 
-/// `me` is what the other node should call us. Stores nothing: the caller records the peer
-/// only if this returns `Ok`.
+/// Before a code is spent: refuses a name the person chose for the node at `url` when another
+/// node here already has it.
+pub fn check_name_free(
+    peers: &[(crate::repo::Peer, PubKey)],
+    name: &str,
+    url: &str,
+) -> Result<(), String> {
+    let Some((_, holder)) = peers.iter().find(|(p, _)| p.name == name) else {
+        return Ok(());
+    };
+    match announced_key(url) {
+        Some(announced) if **holder != *announced => Err(format!(
+            "already exists: peer {name:?}. Choose another name for this node here (on the \
+             command line: --name). Its code has not been used."
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Stores nothing: the caller records the peer only if this returns `Ok`.
 pub fn join(
+    key: &NodeKey,
+    url: &str,
+    code: &str,
+    me: CallMe,
+    my_url: Option<&str>,
+) -> Result<Joined, String> {
+    let (name, tries) = match me {
+        CallMe::Exactly(n) => (n, 1),
+        CallMe::Like(n) => (n, NAME_TRIES),
+    };
+    // The other node keeps its code when it refuses a name, so asking again is safe.
+    for n in 1..=tries {
+        let asked = match n {
+            1 => name.to_owned(),
+            n => crate::repo::numbered_peer_name(name, n),
+        };
+        if let Some(joined) = join_as(key, url, code, &asked, my_url)? {
+            return Ok(joined);
+        }
+    }
+    Err(format!(
+        "already exists: peer {name:?} on the other node. Choose what it should call this one \
+         (--as <name>) and use the same code again; it has not been used."
+    ))
+}
+
+/// `None` when the other node already has a node called `me`.
+fn join_as(
     key: &NodeKey,
     url: &str,
     code: &str,
     me: &str,
     my_url: Option<&str>,
-) -> Result<Joined, String> {
+) -> Result<Option<Joined>, String> {
     let server = parse_server_url(url).map_err(|e| e.to_string())?;
     check_transport(&server).map_err(|e| e.to_string())?;
     let secret = pairing_secret(code.trim());
@@ -102,6 +162,9 @@ pub fn join(
             now(),
         )
         .map_err(|e| e.to_string())?;
+    if reply.status == 409 {
+        return Ok(None);
+    }
     reply.expect_ok()?;
     let pubkey = PubKey::parse(reply.body["pubkey"].as_str().unwrap_or("")).ok();
     let name = reply.body["name"].as_str().unwrap_or("");
@@ -115,9 +178,10 @@ pub fn join(
                 .into(),
         );
     };
-    Ok(Joined {
+    Ok(Some(Joined {
         pubkey,
         name: name.to_owned(),
         url: server.base,
-    })
+        me: me.to_owned(),
+    }))
 }

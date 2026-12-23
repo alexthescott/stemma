@@ -1467,3 +1467,70 @@ fn in_a_chain_of_three_only_the_middle_nodes_own_lines_travel_on() {
     assert_eq!(tree(&co2), tree(&src));
     n.ok(&c, &["verify"]);
 }
+
+/// Two of a person's computers often have the same name, and nobody types `--as`.
+#[test]
+fn three_nodes_of_the_same_name_pair_without_being_told_other_names() {
+    let n = nodes();
+    let (b, c) = (n.node("b"), n.node("c"));
+    n.ok(&b, &["peer", "add", &n.url, "--code", &n.invite()]);
+    let out = n.ok(&c, &["peer", "add", &n.url, "--code", &n.invite()]);
+    let me = out
+        .lines()
+        .find_map(|l| l.split_once("stemma peer allow "))
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .unwrap()
+        .to_owned();
+    assert!(me.ends_with("-2"), "{out}");
+    let list = n.ok(&n.a, &["peer", "list"]);
+    assert!(list.contains(&format!("{me} ")), "{me}: {list}");
+
+    // c now knows a by that name too, so b needs another one there.
+    let b_server = serve(&b);
+    let b_url = format!("http://127.0.0.1:{}", b_server.port);
+    let out = n.ok(&c, &["peer", "add", &b_url, "--code", &n.invite_on(&b)]);
+    assert!(out.contains("-2\" at"), "{out}");
+    assert_eq!(
+        n.ok(&c, &["peer", "list"]).matches("last seen").count(),
+        2,
+        "both are listed"
+    );
+}
+
+/// A clash here once came after the other node had spent its code and recorded this one: it was
+/// paired with nobody, and the code was gone.
+#[test]
+fn a_name_taken_on_the_joining_side_leaves_no_half_of_a_pairing() {
+    let n = nodes();
+    let (b, c) = (n.node("b"), n.node("c"));
+    n.ok(
+        &c,
+        &[
+            "peer",
+            "add",
+            &n.url,
+            "--code",
+            &n.invite(),
+            "--name",
+            "studio",
+        ],
+    );
+    let b_server = serve(&b);
+    let b_url = format!("http://127.0.0.1:{}", b_server.port);
+    let code = n.invite_on(&b);
+    let add = |name: &str| {
+        n.on(
+            &c,
+            &["peer", "add", &b_url, "--code", &code, "--name", name],
+        )
+    };
+    let refused = add("studio");
+    let out = text(&refused);
+    assert!(
+        !refused.status.success() && out.contains("already exists"),
+        "{out}"
+    );
+    assert!(n.ok(&b, &["peer", "list"]).contains("No peers"));
+    let ok = add("studio two");
+    assert!(ok.status.success(), "the code still works: {}", text(&ok));
+}

@@ -3,6 +3,7 @@ use crate::identity::{fingerprint, NodeKey};
 use crate::identity::{PubKey, SignFor};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
+use crate::peer::pairing::CallMe;
 use crate::peer::pull::{preview_pull, HttpSource, ProjectPull, RemoteProject, Source};
 use crate::peer::push::{plan_push, push_with_plan, HttpSink, PushPlan};
 use crate::peer::PeerRef;
@@ -353,13 +354,20 @@ fn add(dd: &DataDir, repo: &mut Repo, args: AddArgs) -> CliResult {
         my_url,
     } = args;
     let key = node_key(dd)?;
-    let me = as_name
-        .unwrap_or_else(|| crate::repo::fit_peer_name(&crate::client::default_device_name()));
+    let device = crate::repo::fit_peer_name(&crate::client::default_device_name());
+    let call_me = as_name
+        .as_deref()
+        .map_or(CallMe::Like(&device), CallMe::Exactly);
     // The other node can only start a transfer if it knows where we are.
     let my_url = my_url.or_else(|| dd.config.public_urls.first().cloned());
-    crate::peer::pairing::check_not_replaced(&repo.peers_with_wire_keys()?, &url)?;
-    let joined = crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref())?;
+    let known = repo.peers_with_wire_keys()?;
+    crate::peer::pairing::check_not_replaced(&known, &url)?;
+    if let Some(name) = &name {
+        crate::peer::pairing::check_name_free(&known, name, &url)?;
+    }
+    let joined = crate::peer::pairing::join(&key, &url, &code, call_me, my_url.as_deref())?;
     let wanted = name.unwrap_or_else(|| crate::repo::fit_peer_name(&joined.name));
+    let wanted = repo.free_peer_name(&wanted, &joined.pubkey)?;
     let (peer, paired) = repo.pair_peer(&wanted, &joined.pubkey, Some(&joined.url))?;
     let local = peer.name;
     if paired == crate::repo::Paired::Already {
@@ -379,13 +387,16 @@ fn add(dd: &DataDir, repo: &mut Repo, args: AddArgs) -> CliResult {
             "Could not bind ML-DSA keys with {local:?} yet ({e}); it is tried again at each start."
         ),
     }
-    let (pubkey, server) = (joined.pubkey, joined.url);
+    let (pubkey, server) = (&joined.pubkey, &joined.url);
     println!(
         "Paired with {local:?} at {server}. Its fingerprint: {}",
-        fingerprint(&pubkey)
+        fingerprint(pubkey)
     );
     println!("Check that fingerprint matches what `stemma node show` prints there.");
-    println!("The other node must now run: stemma peer allow {me} <project>");
+    println!(
+        "The other node must now run: stemma peer allow {} <project>",
+        joined.me
+    );
     Ok(())
 }
 

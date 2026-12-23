@@ -91,6 +91,16 @@ pub fn fit_peer_name(name: &str) -> String {
     out.trim_end().to_owned()
 }
 
+/// `scotty` -> `scotty-2`: another name for a node when the first is taken, within the limit.
+pub fn numbered_peer_name(name: &str, n: u32) -> String {
+    let suffix = format!("-{n}");
+    let mut base = fit_peer_name(name);
+    while base.len() + suffix.len() > MAX_PEER_NAME {
+        base.pop();
+    }
+    format!("{}{suffix}", base.trim_end())
+}
+
 fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
     Ok(Peer {
         id: r.get(0)?,
@@ -239,6 +249,20 @@ impl Repo {
         let paired = insert_peer(&tx, name, pubkey, url, now)?;
         tx.commit()?;
         Ok(paired)
+    }
+
+    /// `wanted`, or a numbered form of it when another node here is already called that. By now
+    /// the other node has spent its code and recorded us, so refusing would pair one side only.
+    pub fn free_peer_name(&self, wanted: &str, pubkey: &PubKey) -> Result<String> {
+        let peers = self.peers_with_wire_keys()?;
+        let taken = |name: &str| peers.iter().any(|(p, k)| p.name == name && k != pubkey);
+        if !taken(wanted) {
+            return Ok(wanted.to_owned());
+        }
+        (2..1000)
+            .map(|n| numbered_peer_name(wanted, n))
+            .find(|name| !taken(name))
+            .ok_or_else(|| RepoError::AlreadyExists(format!("peer {wanted:?}")))
     }
 
     /// Finds the open invite matching `proof`, spends it and records the peer in one transaction; a

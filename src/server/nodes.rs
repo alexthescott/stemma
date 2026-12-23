@@ -163,10 +163,8 @@ pub async fn join(
             "enter the node's address and its code",
         ));
     }
-    let me = body
-        .as_name
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| state.node_name().to_owned());
+    let as_name = body.as_name.filter(|n| !n.trim().is_empty());
+    let chosen = body.name.filter(|n| !n.trim().is_empty());
     let st = state.clone();
     let (url, code) = (body.url, body.code);
     // Without an address of ours the other node could never start a transfer; offer the widest
@@ -177,19 +175,27 @@ pub async fn join(
         .or_else(|| super::node_info::advertised(&state).into_iter().next());
     let peers = state.with_read(|r| r.peers_with_wire_keys()).await?;
     // The call to the other node is slow and must not hold the database.
+    let name = chosen.clone();
     let joined = blocking(move || {
-        crate::peer::pairing::check_not_replaced(&peers, &url)?;
-        crate::peer::pairing::join(st.node(), &url, &code, &me, my_url.as_deref())
+        use crate::peer::pairing::{check_name_free, check_not_replaced, join, CallMe};
+        check_not_replaced(&peers, &url)?;
+        if let Some(name) = &name {
+            check_name_free(&peers, name, &url)?;
+        }
+        let call_me = as_name
+            .as_deref()
+            .map_or(CallMe::Like(st.node_name()), CallMe::Exactly);
+        join(st.node(), &url, &code, call_me, my_url.as_deref())
     })
     .await?
     .map_err(ApiError::bad_request)?;
-    let local = body
-        .name
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| joined.name.clone());
+    let local = chosen.unwrap_or_else(|| crate::repo::fit_peer_name(&joined.name));
     let (pubkey, url) = (joined.pubkey.clone(), joined.url.clone());
     let name = state
-        .with_repo(move |r| Ok(r.add_peer(&local, &pubkey, Some(&url))?.name))
+        .with_repo(move |r| {
+            let local = r.free_peer_name(&local, &pubkey)?;
+            Ok(r.add_peer(&local, &pubkey, Some(&url))?.name)
+        })
         .await?;
     // Pin each other's ML-DSA keys now, while the pairing is fresh.
     let (st, to, url) = (state.clone(), joined.pubkey.clone(), joined.url.clone());

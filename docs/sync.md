@@ -34,6 +34,10 @@ moves whole versions (snapshots).
    key, and answers with its own key plus a keyed hash made from the code over both keys. The
    joiner stores the host only if that proof matches, so someone in the middle who doesn't know
    the code cannot substitute a key.
+   Without `--as` the joiner offers its computer's name, and asks again as `<name>-2`, `-3` and so on
+   while the host already knows another node called that (a refused name never spends the code). A name
+   the person chose is not changed: a clash is refused, on either side, before the code is spent. The
+   host's own name is numbered the same way on the joiner when it is taken there.
 3. Both sides print the other's fingerprint. Compare it with `stemma node show` on the other
    machine for certainty.
 
