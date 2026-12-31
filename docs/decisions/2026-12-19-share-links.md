@@ -25,7 +25,9 @@ CLAUDE.md and the spec listed public share links as out of scope; the owner lift
 - The page is `/s/{token}` plus `/linkpage.js`, not the app shell, under the app's own CSP
   (`script-src 'self'`). Files are sent with `Cache-Control: private, no-store`.
 - "Allow download" decides whether the page offers a download and whether `download=1` is
-  honoured. It does not stop a determined visitor from saving what the player streams; the
+  honoured. Without it the link serves only what the page plays or shows, audio and images; any
+  other file (a DAW session, a PDF, a video, text) is refused, since sending it could only be a
+  download. It does not stop a determined visitor from saving what the player streams; the
   audio's bytes reach the browser either way.
 - Reachable on whatever address the node already answers on: a link is only useful from outside
   when the owner has a public address (`docs/hosting.md`, `public_urls`).

@@ -313,10 +313,12 @@ pub async fn file(
         return Err(ApiError::not_found("no such file in this link"));
     }
     let download = q.download.is_some();
-    if download && !link.allow_download {
+    let (mime, kind, inline_ok) = files::classify(&entry.path);
+    // What the page can't play or show could only be saved, whether or not `download` is there.
+    let playable = matches!(kind, files::Kind::Audio | files::Kind::Image);
+    if !link.allow_download && (download || !playable) {
         return Err(ApiError::forbidden("this link does not allow downloads"));
     }
-    let (mime, _, inline_ok) = files::classify(&entry.path);
     let disposition = if inline_ok && !download {
         files::Disposition::Inline
     } else {
