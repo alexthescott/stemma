@@ -114,7 +114,7 @@ async fn a_visitor_needs_the_password_and_then_sees_only_what_was_shared() {
     let (url, u) = opened(
         app,
         &w.eddie,
-        json!({ "password": PW, "days": 7, "path": "notes.txt" }),
+        json!({ "password": PW, "days": 7, "path": "notes.txt", "allow_download": true }),
     )
     .await;
 
@@ -189,6 +189,55 @@ async fn downloads_only_when_the_link_allows_them() {
     let got = visit(app, Method::GET, &uri(&dl, &du), None).await;
     assert_eq!(got.status, StatusCode::OK);
     assert!(got.header("content-disposition").starts_with("attachment"));
+}
+
+#[tokio::test]
+async fn without_downloads_a_link_serves_only_what_the_page_can_play_or_show() {
+    let w = world().await;
+    let app = &w.e.app;
+    enable(app, &w.olga, true).await;
+    let (play, pu) = opened(app, &w.eddie, json!({ "password": PW, "days": 7 })).await;
+    let (dl, du) = opened(
+        app,
+        &w.eddie,
+        json!({ "password": PW, "days": 7, "allow_download": true }),
+    )
+    .await;
+    // No `download` flag anywhere: leaving it out used to get the file.
+    for (path, playable) in [
+        ("song.wav", true),
+        ("logo.svg", true),
+        ("session.als", false),
+        ("notes.txt", false),
+        ("evil.html", false),
+    ] {
+        let want = if playable {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        for method in [Method::GET, Method::HEAD] {
+            let uri = format!("{play}/file?u={pu}&path={path}");
+            let r = visit(app, method.clone(), &uri, None).await;
+            assert_eq!(r.status, want, "{method} {path}");
+        }
+        let r = visit(
+            app,
+            Method::GET,
+            &format!("{dl}/file?u={du}&path={path}"),
+            None,
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{path} with downloads on");
+    }
+    let als = visit(
+        app,
+        Method::GET,
+        &format!("{dl}/file?u={du}&path=session.als"),
+        None,
+    )
+    .await;
+    assert_eq!(als.body, b"project file");
 }
 
 #[tokio::test]
