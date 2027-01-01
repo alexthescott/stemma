@@ -157,7 +157,8 @@ fn target_of(parts: &axum::http::request::Parts) -> String {
         .map_or_else(|| parts.uri.path().to_owned(), |p| p.as_str().to_owned())
 }
 
-/// The signature headers, not yet checked, behind the per-address limit on failures.
+/// The signature headers, not yet checked, behind the per-address limit on failures. Only for
+/// pairing, where a one-time code can be guessed.
 fn read_signed_headers(
     parts: &axum::http::request::Parts,
     ip: &str,
@@ -165,22 +166,27 @@ fn read_signed_headers(
 ) -> Result<SignedHeaders, ApiError> {
     let key = format!("peer:{ip}");
     if let Err(wait) = state.limiter().check(&key, Instant::now()) {
-        return Err(ApiError::too_many(
-            format!("too many rejected peer requests; try again in {wait}s"),
-            wait,
-        ));
+        return Err(too_many(wait));
     }
     let fail = |e: ApiError| {
         state.limiter().record_failure(&key, Instant::now());
         e
     };
-    let h = signed_headers(&parts.headers).ok_or_else(|| {
-        fail(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "peer signature required (the other node may need updating to this version)",
-        ))
-    })?;
-    Ok(h)
+    signed_headers(&parts.headers).ok_or_else(|| fail(unsigned()))
+}
+
+fn unsigned() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "peer signature required (the other node may need updating to this version)",
+    )
+}
+
+fn too_many(wait: u64) -> ApiError {
+    ApiError::too_many(
+        format!("too many rejected peer requests; try again in {wait}s"),
+        wait,
+    )
 }
 
 /// Reads the body of a request whose signature has passed, up to `max` bytes, and checks it is
@@ -204,7 +210,9 @@ async fn read_signed_body(
     Ok(bytes)
 }
 
-/// Lets only paired nodes through, and each signed request only once.
+/// Lets only paired nodes through, and each signed request only once. The limit is looked at only
+/// for a request that is refused: others at the same address (a proxy, a shared network) must not
+/// lock out a node that signs correctly.
 pub async fn require_peer(
     State(state): State<AppState>,
     req: Request,
@@ -213,12 +221,14 @@ pub async fn require_peer(
     let ip = client_ip(&req);
     let limit = body_limit(req.method().as_str(), req.uri().path(), req.uri().query());
     let (parts, body) = req.into_parts();
-    let h = read_signed_headers(&parts, &ip, &state)?;
     let key = format!("peer:{ip}");
     let fail = |e: ApiError| {
-        state.limiter().record_failure(&key, Instant::now());
-        e
+        state
+            .limiter()
+            .begin_attempt(std::slice::from_ref(&key), Instant::now())
+            .map_or_else(too_many, |()| e)
     };
+    let h = signed_headers(&parts.headers).ok_or_else(|| fail(unsigned()))?;
     // The request names the Ed25519 key it was signed with; the peer behind it may also have an
     // ML-DSA key pinned, and then that signature is required too (docs/crypto.md, "Node identity
     // and binding").
