@@ -748,3 +748,25 @@ async fn a_token_caller_is_told_an_empty_csrf_token_and_no_admin_mode() {
         json!({"id": id, "user": USER, "csrf": "", "role": "admin", "admin_mode_secs": 0})
     );
 }
+
+#[tokio::test]
+async fn made_up_tokens_from_an_address_do_not_lock_out_a_real_one_there() {
+    let e = env();
+    let good = token_for(&e.app, USER, PASSWORD).await;
+    let me = |t: String| {
+        let app = e.app.clone();
+        async move {
+            with_token(&app, Method::GET, "/api/me", &t, None)
+                .await
+                .status
+        }
+    };
+    for _ in 0..12 {
+        me("nonsense".to_owned()).await;
+    }
+    assert_eq!(
+        me("nonsense".to_owned()).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(me(good).await, StatusCode::OK);
+}

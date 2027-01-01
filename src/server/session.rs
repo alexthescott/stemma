@@ -345,13 +345,6 @@ pub async fn require_auth(
             .extensions()
             .get::<ClientIp>()
             .map_or_else(|| "unknown".to_owned(), |c| c.0.clone());
-        let key = format!("tok:{ip}");
-        if let Err(wait) = state.limiter().check(&key, Instant::now()) {
-            return Err(ApiError::too_many(
-                format!("too many invalid tokens; try again in {wait}s"),
-                wait,
-            ));
-        }
         let found = if looks_like_api_token(&presented) {
             let hash = token_hash(&presented);
             state.with_read(move |r| r.api_token_lookup(&hash)).await?
@@ -369,7 +362,17 @@ pub async fn require_auth(
             None => None,
         };
         let Some(owner) = owner else {
-            state.limiter().record_failure(&key, Instant::now());
+            // Only a bad token meets the limit: a real one is too long to guess, and others at its
+            // address must not lock it out.
+            state
+                .limiter()
+                .begin_attempt(&[format!("tok:{ip}")], Instant::now())
+                .map_err(|wait| {
+                    ApiError::too_many(
+                        format!("too many invalid tokens; try again in {wait}s"),
+                        wait,
+                    )
+                })?;
             return Err(ApiError::unauthorized());
         };
         req.extensions_mut().insert(Session {

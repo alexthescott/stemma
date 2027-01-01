@@ -568,6 +568,33 @@ async fn repeated_bad_peer_requests_are_rate_limited() {
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 }
 
+#[tokio::test]
+async fn bad_requests_from_an_address_do_not_lock_out_the_paired_node_there() {
+    let w = world();
+    let bob = paired(&w).await;
+    let me = to(&w.env);
+    let uri = "/api/peer/hello";
+    let bare = || send(&w.env.app, Method::GET, uri, Req::default());
+    // Bob's name on a signature Bob never made.
+    let mut forged = NodeKey::generate().sign_request("GET", uri, b"", now(), &me);
+    forged.node = bob.public_hex();
+    for _ in 0..12 {
+        bare().await;
+        send(&w.env.app, Method::GET, uri, with_headers(&forged, None)).await;
+    }
+    assert_eq!(bare().await.status, StatusCode::TOO_MANY_REQUESTS);
+    let r = send(&w.env.app, Method::GET, uri, with_headers(&forged, None)).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+
+    let good = bob.sign_request("GET", uri, b"", now(), &me);
+    let r = send(&w.env.app, Method::GET, uri, with_headers(&good, None)).await;
+    assert_eq!(r.status, StatusCode::OK, "bob signs correctly");
+    // The same request again is a replay, and bob getting through forgives nobody.
+    let r = send(&w.env.app, Method::GET, uri, with_headers(&good, None)).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(bare().await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
 struct Shared {
     env: Env,
     bob: NodeKey,

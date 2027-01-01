@@ -82,6 +82,8 @@ build.
 * HTML/JS/XML are served as `text/plain`, SVG with a sandbox CSP, unknown types as attachments, everything with `nosniff`.
 * Auth uses argon2id; 256-bit random session tokens stored hashed; `HttpOnly; SameSite=Lax` cookies (`Secure` behind HTTPS); CSRF token
   (derived from the session) required on every write; sign-in rate limiting and an Origin check.
+  Made-up API tokens are limited per address too, but a good one never meets that limit: it is too long to
+  guess, and others at its address must not lock it out.
 
 ## Accounts and access
 
