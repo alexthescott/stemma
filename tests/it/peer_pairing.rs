@@ -1200,6 +1200,46 @@ fn cloning_is_off_between_two_people_until_the_node_admin_turns_it_on() {
     n.fails(&n.a, &["peer", "cloning", "bob", "sideways"]);
 }
 
+/// A node with no browser at its own computer has no passkey, so the command line is all it has.
+#[test]
+fn signing_in_through_a_peer_and_its_address_are_set_without_a_browser() {
+    let n = nodes();
+    let b = n.node("b");
+    let code = n.invite();
+    n.ok(&b, &["peer", "add", &n.url, "--code", &code, "--as", "bob"]);
+    // Asked of the running server, which must see each change at once.
+    let homes = || {
+        let r = ureq::get(&format!("{}/api/signin/homes", n.url))
+            .call()
+            .unwrap();
+        r.into_body().read_to_string().unwrap()
+    };
+
+    let on = n.ok(&n.a, &["peer", "signin", "bob", "on"]);
+    assert!(on.contains("peer address bob"), "{on}");
+    assert!(!homes().contains("bob"), "no address to send anyone to");
+    n.ok(&n.a, &["peer", "address", "bob", "http://100.64.0.9:8080"]);
+    assert!(homes().contains("bob"));
+    let list = n.ok(&n.a, &["peer", "list"]);
+    assert!(
+        list.contains("http://100.64.0.9:8080") && list.contains("may sign"),
+        "{list}"
+    );
+
+    n.ok(&n.a, &["peer", "signin", "bob", "off"]);
+    assert!(!homes().contains("bob"));
+    n.ok(&n.a, &["peer", "address", "bob", "--clear"]);
+    assert!(n.ok(&n.a, &["peer", "list"]).contains("(no address)"));
+
+    n.fails(&n.a, &["peer", "address", "bob", "nonsense"]);
+    n.fails(&n.a, &["peer", "address", "bob"]);
+    n.fails(
+        &n.a,
+        &["peer", "address", "nobody", "http://100.64.0.9:8080"],
+    );
+    n.fails(&n.a, &["peer", "signin", "nobody", "on"]);
+}
+
 #[test]
 fn a_pull_tells_the_server_which_new_projects_are_arriving_and_how_far() {
     let (n, b, _src) = paired_with_album();

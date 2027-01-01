@@ -387,7 +387,8 @@ Flags the compose file passes, and why:
 
 On a VPS there is no browser at the node's computer, so its own settings (storage limit, previews,
 nodes, accounts) are changed with the command line, for example
-`docker compose exec stemma stemma storage --limit 750GB`. Set `public_urls` in the store's
+`docker compose exec stemma stemma storage --limit 750GB`, or
+`docker compose exec stemma stemma peer signin <node> on` to let a paired node's people sign in. Set `public_urls` in the store's
 `config.toml` to your HTTPS address as well.
 
 Provisioning without a terminal: set `STEMMA_ADMIN_PASSWORD_FILE` to a file whose first line is the

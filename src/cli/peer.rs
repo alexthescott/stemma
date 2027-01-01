@@ -51,6 +51,20 @@ pub enum PeerCommand {
     /// person's nodes, off between two people's). Off keeps what was already allowed; it stops
     /// new grants and hides those projects from the peer's listing.
     Cloning { peer: String, setting: Cloning },
+    /// Whether a peer may vouch for its people signing in here: `on` or `off` (the default). Off
+    /// also signs out everyone it signed in.
+    Signin { peer: String, setting: Switch },
+    /// Change where a peer is reached; the pairing itself, the keys, is untouched.
+    Address {
+        peer: String,
+        /// Its new address, e.g. https://stemma.example.org or http://100.64.0.1:8080.
+        #[arg(required_unless_present = "clear")]
+        url: Option<String>,
+        /// Forget its address: then only the peer can start a transfer, and nobody signs in
+        /// through it.
+        #[arg(long, conflicts_with = "url")]
+        clear: bool,
+    },
     /// Let a peer push versions into a project. They arrive as `<line>@<peer>` copies; none of
     /// your own lines is ever moved by a push.
     AllowPush { peer: String, project: String },
@@ -196,6 +210,12 @@ pub fn node_command(dd: &DataDir, command: NodeCommand) -> CliResult {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
+}
+
 /// `peer cloning`: whether projects may be cloned to a peer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Cloning {
@@ -222,6 +242,8 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
         PeerCommand::Add(args) => add(dd, repo, args),
         PeerCommand::List => list(repo),
         PeerCommand::Cloning { peer, setting } => set_cloning(repo, &peer, setting),
+        PeerCommand::Signin { peer, setting } => set_signin(repo, &peer, setting == Switch::On),
+        PeerCommand::Address { peer, url, .. } => set_address(repo, &peer, url.as_deref()),
         PeerCommand::Allow { peer, project } => allow_reading(repo, &peer, &project),
         PeerCommand::Deny { peer, project } => {
             repo.deny_peer(&peer, &project)?;
@@ -283,6 +305,30 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             Ok(())
         }
     }
+}
+
+fn set_signin(repo: &mut Repo, peer: &str, allowed: bool) -> CliResult {
+    repo.set_peer_signin(peer, allowed)?;
+    if !allowed {
+        println!("{peer:?} may no longer sign its people in here; anyone it had is signed out.");
+        return Ok(());
+    }
+    println!(
+        "{peer:?} may now sign its people in here. They see no projects until you share some."
+    );
+    if repo.peer_by_name(peer)?.url.is_none() {
+        println!("It has no address yet, so it isn't offered: stemma peer address {peer} <url>");
+    }
+    Ok(())
+}
+
+fn set_address(repo: &mut Repo, peer: &str, url: Option<&str>) -> CliResult {
+    repo.set_peer_url(peer, url.map(str::trim))?;
+    match url {
+        Some(url) => println!("{peer:?} is now reached at {}.", url.trim()),
+        None => println!("{peer:?} has no address now."),
+    }
+    Ok(())
 }
 
 fn set_cloning(repo: &mut Repo, peer: &str, setting: Cloning) -> CliResult {
@@ -433,6 +479,9 @@ fn list(repo: &Repo) -> CliResult {
         );
         println!("    may read: {}", names_or_nothing(&shared));
         println!("    may push into: {}", names_or_nothing(&pushable));
+        if p.signin_allowed {
+            println!("    may sign its people in here");
+        }
     }
     Ok(())
 }
