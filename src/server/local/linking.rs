@@ -198,65 +198,6 @@ fn busy_json(cfg: &std::path::Path, now_ms: u64) -> crate::client::error::Client
         .collect())
 }
 
-#[cfg(test)]
-mod busy_tests {
-    use super::*;
-    use crate::client::{links, lock, progress};
-
-    #[test]
-    fn a_first_upload_from_another_process_is_reported_with_its_progress() {
-        let cfg = tempfile::tempdir().unwrap();
-        let dir = cfg.path().join("MP3_Library");
-        std::fs::create_dir_all(&dir).unwrap();
-        let link = links::Link {
-            dir: dir.to_string_lossy().into_owned(),
-            server: "https://node.example.com".into(),
-            project: "MP3_Library".into(),
-            line: "main".into(),
-            last_synced: None,
-            last_synced_at: None,
-        };
-        links::save(
-            cfg.path(),
-            &links::Links {
-                links: vec![link.clone()],
-            },
-        )
-        .unwrap();
-        assert!(
-            busy_json(cfg.path(), 0).unwrap().is_empty(),
-            "nothing moves yet"
-        );
-
-        let id = links::link_id(&link.dir);
-        let _held = lock::lock_link(cfg.path(), &id, "a sync").unwrap();
-        let now_ms = crate::platform::now_secs() * 1000;
-        let snap = progress::Snapshot {
-            direction: "up".into(),
-            files_done: 120,
-            files_total: 4000,
-            bytes_done: 1 << 30,
-            bytes_total: 20 << 30,
-            current: "Artist/Album/01.mp3".into(),
-            speed_bps: 8 << 20,
-            eta_secs: Some(2400),
-            updated_at_ms: now_ms,
-        };
-        let path = progress::mirror_path(cfg.path(), &id);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, serde_json::to_vec(&snap).unwrap()).unwrap();
-
-        let busy = busy_json(cfg.path(), now_ms).unwrap();
-        assert_eq!(busy.len(), 1);
-        let b = &busy[0];
-        assert_eq!(b["project"], "MP3_Library");
-        assert_eq!(b["first"], true);
-        assert_eq!(b["transfer"]["direction"], "up");
-        assert_eq!(b["transfer"]["files_done"], 120);
-        assert_eq!(b["by"]["what"], "a sync");
-    }
-}
-
 pub(super) async fn get_job(
     Extension(st): Extension<LocalState>,
     Query(q): Query<JobQuery>,
@@ -388,4 +329,63 @@ pub(super) async fn browse(Query(q): Query<BrowseQuery>) -> Result<Json<Value>, 
     .map_err(ApiError::internal)?
     .map_err(ApiError::bad_request)?;
     Ok(Json(v))
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::*;
+    use crate::client::{links, lock, progress};
+
+    #[test]
+    fn a_first_upload_from_another_process_is_reported_with_its_progress() {
+        let cfg = tempfile::tempdir().unwrap();
+        let dir = cfg.path().join("MP3_Library");
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = links::Link {
+            dir: dir.to_string_lossy().into_owned(),
+            server: "https://node.example.com".into(),
+            project: "MP3_Library".into(),
+            line: "main".into(),
+            last_synced: None,
+            last_synced_at: None,
+        };
+        links::save(
+            cfg.path(),
+            &links::Links {
+                links: vec![link.clone()],
+            },
+        )
+        .unwrap();
+        assert!(
+            busy_json(cfg.path(), 0).unwrap().is_empty(),
+            "nothing moves yet"
+        );
+
+        let id = links::link_id(&link.dir);
+        let _held = lock::lock_link(cfg.path(), &id, "a sync").unwrap();
+        let now_ms = crate::platform::now_secs() * 1000;
+        let snap = progress::Snapshot {
+            direction: "up".into(),
+            files_done: 120,
+            files_total: 4000,
+            bytes_done: 1 << 30,
+            bytes_total: 20 << 30,
+            current: "Artist/Album/01.mp3".into(),
+            speed_bps: 8 << 20,
+            eta_secs: Some(2400),
+            updated_at_ms: now_ms,
+        };
+        let path = progress::mirror_path(cfg.path(), &id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&snap).unwrap()).unwrap();
+
+        let busy = busy_json(cfg.path(), now_ms).unwrap();
+        assert_eq!(busy.len(), 1);
+        let b = &busy[0];
+        assert_eq!(b["project"], "MP3_Library");
+        assert_eq!(b["first"], true);
+        assert_eq!(b["transfer"]["direction"], "up");
+        assert_eq!(b["transfer"]["files_done"], 120);
+        assert_eq!(b["by"]["what"], "a sync");
+    }
 }
