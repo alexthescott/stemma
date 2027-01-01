@@ -611,7 +611,8 @@ only looks at your folders; it never sends anything either.)
   there merge with the normal merge dialog. The other node must have the project already (matched by its `uid`, from an
   earlier fetch) and must have allowed pushes for it.
 * The same from the command line: `stemma peer check|pull|push <node> ... [--dry-run] [--json]`,
-  `stemma peer allow-push|deny-push <node> <project>`. See `docs/sync.md`.
+  `stemma peer allow-push|deny-push <node> <project>`. `stemma peer signin <node> on|off` lets a node's people sign
+  in here, and `stemma peer address <node> <url>` changes where it is reached. See `docs/sync.md`.
 
 | Fetching from a node | Pushing a project | On a phone |
 |---|---|---|
